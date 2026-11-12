@@ -1,0 +1,43 @@
+# agent-sessions settings — copy to ~/.config/agent-sessions/config.toml
+# (`agent-sessions config init` does it), then `agent-sessions config show` to check.
+# Precedence: built-in default < this file < AGENT_SESSIONS_<KEY> env var < command-line flag.
+# The values below are the owner's defaults (superbereza on dev-server-india).
+
+# Where sessions live: "auto" (herdr if its server is running, else tmux) | "tmux" | "herdr".
+backend = "auto"
+
+# Which agent `spawn` starts when no --agent is given.
+default_agent = "claude"
+
+# Prepended to every session title unless the name already contains "/".
+# Convention "<device>/" tells machines apart on the phone. Built-in default: "".
+rc_prefix = "dev-serv-in/"
+
+# Put in front of `send` messages so the receiver knows who asks and how to answer.
+# {from} = the sender session's title. `send --raw` skips it.
+message_header = "[from {from} — to reply: agent-sessions send '{from}' \"<your answer>\"]"
+
+herdr_bin = ""        # "" = auto-detect
+
+# ---- agents ---------------------------------------------------------------
+# Keys: permission_mode, model, effort, bin, extra_args (shell words, appended to the launch).
+
+[agents.claude]
+# "bypass" (= --dangerously-skip-permissions) | "auto" | "acceptEdits" | "default" | "plan"
+permission_mode = "auto"
+model = ""
+effort = ""
+
+[agents.codex]
+# "bypass" (= --dangerously-bypass-approvals-and-sandbox) | "auto" (workspace-write + on-request)
+# | "read-only" | "default" (whatever ~/.codex/config.toml says)
+permission_mode = "bypass"
+model = ""
+effort = ""           # → -c model_reasoning_effort="<effort>"
+
+# Any other CLI agent: give it a command. Optional: herdr_kind (if herdr knows it: gemini,
+# opencode, pi, amp, …), ready_regex (tmux: text that means "ready"), exit_cmd (default /exit).
+# [agents.goose]
+# command = "goose session"
+# ready_regex = "goose is ready"
+# exit_cmd = "/exit"

@@ -1,0 +1,151 @@
+---
+name: agent-sessions
+description: "Spawn, message, list and close coding-agent sessions — Claude Code, Codex, or any CLI agent — in herdr workspaces or tmux (agent and backend both picked from a settings file). PRIMARY use — start a NEW session in any folder without leaving the current one: \"create another chat with Claude\", \"spin up a Codex session in <folder>\", \"подними сессию / подними кодекс\", \"open a new chat in <folder>\", hand a task off to a fresh session, run a parallel agent in another repo, get a second opinion from another agent (--agent codex; --prompt / --prompt-file seeds the first task; Claude sessions appear as a Remote Control chat on the user's phone). ALSO use to DRIVE or CLOSE running sessions — send a message into a live one (\"tell the <X> session\", \"ask codex in <X>\", \"reply to that session\"), list them, end one. When a session is asked to close ITSELF — \"close this session\", \"end this chat\", \"self-close\", \"закрой / заверши эту сессию\" — run `agent-sessions self-close` from inside it (do NOT use the app-level \"end chat\": it leaves the process running). After a herdr restart, `agent-sessions heal` restores sessions' launch flags. Settings: `agent-sessions config show`. Moving a machine from tmux to herdr: the herdr-migration skill."
+---
+
+# agent-sessions
+
+Start a fresh agent session in any folder, talk to running ones, close them. Two independent choices:
+
+| | options | default |
+|---|---|---|
+| **agent** — what runs | `claude`, `codex`, any CLI from `[agents.<name>]` in the settings | `default_agent` (claude) |
+| **backend** — where it lives | `herdr` (workspace + named agent), `tmux` (detached session) | `auto`: herdr if its server runs, else tmux |
+
+Claude sessions become a **Remote Control chat** on the user's device by themselves, so `spawn`
+prints a status, not a link (`--url` only when asked). Codex and other agents have no such chat —
+the user reaches them through herdr (`herdr agent attach <name>`, herdr's web UI) or `tmux attach`.
+
+> **Invoking:** call `agent-sessions` directly (bash + python3, no setup step).
+
+## Commands
+
+| Command | Action |
+|---------|--------|
+| `agent-sessions spawn <path> [name] [flags]` | New session in `<path>` (created if missing). The `spawn` verb is required. |
+| `agent-sessions ls` | Running sessions, every backend, every agent |
+| `agent-sessions send [--raw] <session> <text…>` | Message a **live** session, with a from/reply header (`--raw` omits it) |
+| `agent-sessions kill <session>` / `kill --all` | Close; processes are made sure to be gone. `--all` on herdr touches only sessions agent-sessions spawned |
+| `agent-sessions self-close` | From **inside** a session: deregister from claude-keep, close itself |
+| `agent-sessions refresh <session>` | Claude: re-issue `/remote-control` for a fresh URL |
+| `agent-sessions heal [--dry-run]` | herdr: relaunch sessions herdr auto-resumed without their flags |
+| `agent-sessions agents` | Known agents and their executables |
+| `agent-sessions config [show\|path\|init\|edit]` | Settings |
+
+### Spawn flags
+
+| Flag | Effect |
+|------|--------|
+| `--agent, -a <name>` | `claude`, `codex`, or a configured agent (default: `default_agent`) |
+| `--prompt, -p <text>` | First message — the session starts working on it at once |
+| `--prompt-file <file>` | Same, from a file: use it for long / multi-line seeds (any quotes, `$`, parens are safe) |
+| `--resume, -r <id>` | Resume a conversation (Claude: session uuid; Codex: session id from `codex resume`) |
+| `--model, -m` / `--effort, -e` / `--permission-mode` | Override the agent's settings for this session |
+| `--url, -u` | Claude: also print the claude.ai/code link |
+| `--backend tmux\|herdr` | (any command) override the backend |
+
+`[name]` = session title (and Claude's chat title): `rc_prefix` + folder name by default; a name
+with `/` is used verbatim. An exact duplicate is numbered `name-2`.
+
+## Examples
+
+```bash
+agent-sessions spawn ~/dev/myproject                                   # Claude, title dev-serv-in/myproject
+agent-sessions spawn ~/dev/myproject review --agent codex --prompt-file /tmp/task.md
+agent-sessions spawn ~/dev/repo --model opus --effort high --prompt "fix the failing tests"
+agent-sessions ls
+agent-sessions send review "anything else in the diff?"
+agent-sessions kill review
+```
+Output:
+```
+SESSION: dev-serv-in/myproject
+AGENT:   claude
+BACKEND: herdr (agent myproject, pane w4:p1, workspace w4)
+STATUS:  remote-control active          (other agents: "ready")
+ATTACH:  herdr agent attach myproject
+```
+Exit `1` if the agent never got ready, a startup dialog would have swallowed the seed prompt
+(the screen is printed — answer it, then `send`), or Claude's Remote Control didn't come up in 45s.
+
+## Settings
+
+`~/.config/agent-sessions/config.toml` (`agent-sessions config init` writes the commented example).
+Precedence: built-in default < file < `AGENT_SESSIONS_<KEY>` env < flag. `config show` prints all.
+
+```toml
+backend = "auto"            # auto | tmux | herdr
+default_agent = "claude"
+rc_prefix = "dev-serv-in/"  # prepended to titles without "/"
+message_header = "[from {from} — to reply: agent-sessions send '{from}' \"<your answer>\"]"
+
+[agents.claude]
+permission_mode = "auto"    # bypass | auto | acceptEdits | default | plan
+model = ""                  # "" = the agent's own default
+effort = ""
+[agents.codex]
+permission_mode = "bypass"  # bypass | auto (workspace-write + on-request) | read-only | default
+[agents.goose]              # any CLI: command (+ optional herdr_kind, ready_regex, exit_cmd)
+command = "goose session"
+```
+Per-agent keys: `permission_mode`, `model`, `effort`, `bin`, `extra_args`; for custom agents also
+`command`, `herdr_kind` (if herdr knows it: gemini, opencode, pi, amp, …), `ready_regex`, `exit_cmd`.
+
+**Before spawning, confirm the agent and model** the user wants (don't silently inherit a default
+that may be unavailable on an unwatched remote session); if they don't care, say you're using the
+defaults.
+
+## Referring to sessions
+
+`send` / `kill` / `refresh` accept: the full title, its tail after `device/`, a herdr workspace
+label, agent name or pane id (`w4:p1`), or the tmux name (`cc—…` claude, `cx—…` codex,
+`<agent>—…` others). Ambiguous → error listing matches (never a guess).
+
+## Messaging — `send`
+
+Delivers the text as one paste + Enter (multi-line safe) into the live session, prefixed with the
+`message_header`: `[from <your session> — to reply: agent-sessions send '<your session>' "…"]`.
+The receiver knows who asks and how to answer — a two-way session-to-session channel (herdr has no
+built-in agent messaging). A herdr agent **blocked on a dialog** is refused — look first:
+`herdr agent read <name>`. In tmux a busy target just queues the message.
+
+## Ending a session — `self-close` / `kill`
+
+`self-close` is how a session ends itself on request. It (1) deregisters from `claude-keep` if
+installed — before dying, so a self-heal timer doesn't relaunch it; (2) closes its own herdr
+workspace / tmux session; (3) makes sure the processes are gone (claude ignores SIGHUP and would
+orphan in tmux, pinning RAM). Never the app's "end chat" — that leaves the process running.
+
+## herdr specifics
+
+- herdr-known agents (`claude`, `codex`, …) start via `herdr agent start <name> --kind <k>` — the
+  canonical executable on a pane's PATH; others run as a plain command (`pane run`).
+- **After a herdr restart** herdr resumes panes itself, but bare (`claude --resume <id>`,
+  `codex resume <id>`): Claude's chat gets a derived name, permission mode / model reset.
+  `agent-sessions heal` quits such sessions (only when idle) and relaunches them with the saved
+  parameters + resume — the conversation continues. Needs herdr's integration for that agent
+  (`herdr integration install claude|codex`) so herdr knows the session id.
+- Sessions agent-sessions didn't spawn show in `ls` as `[workspace-label]` and are left alone.
+- **Escape hatches:**
+  ```bash
+  herdr agent list                                    # every agent + status idle/working/blocked/done
+  herdr agent read <name|pane> --source recent-unwrapped --lines 80
+  herdr agent send-keys <name|pane> down enter        # answer a startup dialog
+  herdr pane send-keys <pane> ctrl+c                  # clear a stuck shell `quote>`
+  herdr workspace close <ws>                          # last-resort close
+  ```
+  Known first-run dialogs: Claude "Resume session?" → pick the full resume; Codex "1 hook needs
+  review" (herdr's hook, once after `herdr integration install codex`) → `t` to trust, then `esc`.
+
+## Reporting back
+
+Give the **title** and agent: "Codex session `dev-serv-in/review` is up (herdr agent `review`)".
+For Claude add that the chat is on their phone; only if asked, re-run with `--url` and show a
+Markdown link.
+
+## Notes
+
+- Requires `python3` and tmux and/or herdr (≥ 0.9); `claude` ≥ 2.1.51 for Remote Control.
+- Spawn pre-trusts the folder for the agent (`~/.claude.json` / `~/.codex/config.toml`) so no
+  trust dialog blocks startup; it is left in place afterwards.
+- On another machine: `ssh <host> "bash -lc 'agent-sessions spawn <path> [name]'"`.

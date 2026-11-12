@@ -1,0 +1,6 @@
+{
+  "name": "agent-sessions",
+  "version": "1.0.0",
+  "type": "module",
+  "main": ".opencode/plugins/agent-sessions.js"
+}

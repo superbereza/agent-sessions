@@ -1,0 +1,347 @@
+#!/usr/bin/env bash
+# agent-sessions — spawn / list / message / close coding-agent sessions (Claude Code, Codex, any CLI)
+# in tmux or herdr.
+#
+#   AGENT   = what runs in the session   lib/agents.sh          claude | codex | [agents.<name>] command
+#   BACKEND = where the session lives    lib/backend-<b>.sh     tmux | herdr
+# Pick with --agent / --backend, or default_agent / backend in ~/.config/agent-sessions/config.toml.
+
+set -euo pipefail
+
+EM=$'—'
+URL_TIMEOUT_S=45
+POLL_INTERVAL_S=0.5
+PROG=agent-sessions
+
+_src="${BASH_SOURCE[0]}"
+while [ -L "$_src" ]; do
+    _d=$(cd -P "$(dirname "$_src")" && pwd); _src=$(readlink "$_src")
+    [[ "$_src" != /* ]] && _src="$_d/$_src"
+done
+SCRIPT_ROOT=$(cd -P "$(dirname "$_src")/.." && pwd)
+
+die() { echo "$PROG: $*" >&2; exit 1; }
+
+cmd_version() {
+    local v="unknown"; [[ -f "$SCRIPT_ROOT/VERSION" ]] && v=$(cat "$SCRIPT_ROOT/VERSION")
+    echo "$PROG $v"
+}
+
+# ---------------------------------------------------------------------------
+# config — built-in default < file < AGENT_SESSIONS_<KEY> env < command-line flag
+# ---------------------------------------------------------------------------
+CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/agent-sessions"
+CONFIG_FILE="${AGENT_SESSIONS_CONFIG:-$CFG_DIR/config.toml}"
+REGISTRY="$CFG_DIR/herdr-sessions.json"
+CONFIG_KEYS=(backend default_agent rc_prefix message_header herdr_bin)
+
+load_config() {
+    command -v python3 >/dev/null || die "python3 not found"
+    eval "$(python3 "$SCRIPT_ROOT/lib/config.py" load "$CONFIG_FILE")"
+}
+
+cmd_config() {
+    case "${1:-show}" in
+        show)
+            echo "# config file: $CONFIG_FILE $([[ -f "$CONFIG_FILE" ]] && echo '(present)' || echo '(absent — built-in defaults)')"
+            local k v s a
+            for k in "${CONFIG_KEYS[@]}"; do v="CFG_$k"; s="SRC_$k"; printf '%-15s = %-44s # %s\n' "$k" "\"${!v}\"" "${!s}"; done
+            for a in $AGENTS_CONFIGURED; do
+                echo "[agents.$a]$(known_agent "$a" || echo '   # not usable: no command')"
+                for k in permission_mode model effort bin extra_args command herdr_kind ready_regex exit_cmd; do
+                    v="AG_${a}_$k"; [[ -n "${!v:-}" ]] && printf '  %-13s = "%s"\n' "$k" "${!v}"
+                done
+            done
+            echo "# effective backend: $(pick_backend)   default agent: $CFG_default_agent"
+            ;;
+        path) echo "$CONFIG_FILE" ;;
+        init)
+            if [[ -f "$CONFIG_FILE" && "${2:-}" != "--force" ]]; then die "config exists: $CONFIG_FILE (use 'config init --force')"; fi
+            mkdir -p "$(dirname "$CONFIG_FILE")"
+            local old="${XDG_CONFIG_HOME:-$HOME/.config}/claude-remote/config.toml"
+            cp "$SCRIPT_ROOT/config.example.toml" "$CONFIG_FILE"
+            echo "wrote $CONFIG_FILE — edit it, then check: $PROG config show"
+            [[ -f "$old" ]] && echo "note: an old claude-remote config exists at $old — carry your values over by hand"
+            ;;
+        edit) "${EDITOR:-vi}" "$CONFIG_FILE" ;;
+        *) die "config: usage: $PROG config [show|path|init [--force]|edit]" ;;
+    esac
+}
+
+# ---------------------------------------------------------------------------
+# shared helpers
+# ---------------------------------------------------------------------------
+resolve_herdr() {
+    local c
+    if [[ -n "$CFG_herdr_bin" ]]; then c="${CFG_herdr_bin/#\~/$HOME}"; [[ -x "$c" ]] && { printf '%s\n' "$c"; return 0; }; return 1; fi
+    c=$(command -v herdr 2>/dev/null) && { printf '%s\n' "$c"; return 0; }
+    for c in "$HOME/.local/bin/herdr" /usr/local/bin/herdr /opt/homebrew/bin/herdr; do [[ -x "$c" ]] && { printf '%s\n' "$c"; return 0; }; done
+    return 1
+}
+
+backend_available() {
+    case "$1" in
+        tmux)  command -v tmux >/dev/null ;;
+        herdr) local h; h=$(resolve_herdr) || return 1
+               [[ "${HERDR_ENV:-}" == 1 ]] && return 0
+               "$h" status server 2>/dev/null | grep -q 'status: running' ;;
+        *)     return 1 ;;
+    esac
+}
+
+pick_backend() {
+    local b="${OPT_backend:-$CFG_backend}"
+    case "$b" in
+        auto|"") if backend_available herdr; then echo herdr; elif backend_available tmux; then echo tmux; else echo none; fi ;;
+        tmux|herdr) echo "$b" ;;
+        *) die "unknown backend '$b' (supported: auto, tmux, herdr)" ;;
+    esac
+}
+
+search_backends() {
+    local b="${OPT_backend:-$CFG_backend}"
+    if [[ "$b" == auto || -z "$b" ]]; then
+        backend_available herdr && echo herdr
+        backend_available tmux && echo tmux
+    else echo "$b"; fi
+    return 0
+}
+
+current_backend() {
+    if [[ "${HERDR_ENV:-}" == 1 && -n "${HERDR_PANE_ID:-}" ]]; then echo herdr
+    elif [[ -n "${TMUX:-}" ]]; then echo tmux
+    else echo none; fi
+}
+
+make_title() {
+    local name="$1" base="$2"
+    [[ -z "$name" ]] && name="$base"
+    if [[ "$name" == */* || -z "$CFG_rc_prefix" ]]; then printf '%s\n' "$name"
+    else printf '%s%s\n' "$CFG_rc_prefix" "$name"; fi
+}
+
+# Every process under a root PID (Linux /proc or ps fallback) — captured BEFORE closing a session,
+# so survivors (claude ignores SIGHUP and orphans) can be finished off.
+_tree_pids() {
+    python3 - "$@" <<'PY'
+import subprocess, sys
+roots = [int(x) for x in sys.argv[1:] if x.isdigit()]
+try:
+    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True).stdout
+except Exception:
+    out = ""
+kids = {}
+for line in out.splitlines():
+    try: p, pp = (int(x) for x in line.split()); kids.setdefault(pp, []).append(p)
+    except ValueError: pass
+seen, st = set(), list(roots)
+while st:
+    p = st.pop()
+    if p in seen: continue
+    seen.add(p); st += kids.get(p, [])
+for p in sorted(seen - set(roots)): print(p)
+PY
+}
+
+_kill_pids() {   # SIGTERM, then SIGKILL whatever lingers
+    local pid i alive
+    for pid in "$@"; do [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && kill -TERM "$pid" 2>/dev/null; done
+    for i in 1 2 3 4 5 6; do
+        alive=0; for pid in "$@"; do kill -0 "$pid" 2>/dev/null && alive=1; done
+        (( alive )) || return 0; sleep 0.4
+    done
+    for pid in "$@"; do kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null; done
+    return 0
+}
+
+make_header() { local t="$CFG_message_header"; printf '%s' "${t//\{from\}/$1}"; }
+
+URL_RE='https://claude\.ai/code[/?][A-Za-z0-9._~:/?#@!$&+=%-]+'
+
+# ---------------------------------------------------------------------------
+usage() {
+    cat <<EOF
+Usage:
+  $PROG spawn PATH [name] [flags]        Start a NEW agent session in PATH (Claude by default)
+  $PROG ls                               Running sessions (every available backend, every agent)
+  $PROG send [--raw] <session> <text…>   Message a LIVE session (adds a "from … — to reply" header)
+  $PROG kill <session> | --all           Close a session (its processes included)
+  $PROG self-close                       From INSIDE a session: deregister from claude-keep, close itself
+  $PROG refresh <session>                Claude: re-issue /remote-control for a fresh URL
+  $PROG heal [--dry-run]                 herdr: relaunch sessions herdr auto-resumed WITHOUT their flags
+  $PROG agents                           Which agents are known here and their executables
+  $PROG config [show|path|init|edit]     Settings
+  $PROG version | help
+
+Spawn flags:
+  --agent, -a NAME        claude | codex | any [agents.<name>] from the config (default: default_agent)
+  --prompt, -p TEXT       First message for the new session
+  --prompt-file FILE      Same, from FILE (multi-line, any quotes)
+  --resume, -r ID         Resume a conversation (claude: session uuid, codex: session id)
+  --model, -m M  --effort, -e E  --permission-mode PM     override [agents.<name>] for this session
+  --url, -u               Claude: also print the claude.ai/code URL
+Global:  --backend tmux|herdr|auto
+
+[name] = session title. Default: rc_prefix + folder name; a name with "/" is used verbatim.
+Settings: $CONFIG_FILE
+EOF
+}
+
+# ---------------------------------------------------------------------------
+OPT_resume="" OPT_model="" OPT_effort="" OPT_permission_mode="" OPT_backend="" OPT_agent=""
+cmd_spawn() {
+    local show_url=0 start_prompt="" f
+    local -a pos=()
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --url|-u) show_url=1 ;;
+            --agent|-a)        [[ -n "${2:-}" ]] || die "--agent requires a name"; OPT_agent="$2"; shift ;;
+            --prompt|-p)       [[ -n "${2:-}" ]] || die "--prompt requires text"; start_prompt="$2"; shift ;;
+            --prompt-file)     f="${2:-}"; [[ -f "$f" ]] || die "--prompt-file: no such file: $f"; start_prompt=$(cat "$f"); shift ;;
+            --resume|-r)       [[ -n "${2:-}" ]] || die "--resume requires an id"; OPT_resume="$2"; shift ;;
+            --model|-m)        [[ -n "${2:-}" ]] || die "--model requires a value"; OPT_model="$2"; shift ;;
+            --effort|-e)       [[ -n "${2:-}" ]] || die "--effort requires a level"; OPT_effort="$2"; shift ;;
+            --permission-mode) [[ -n "${2:-}" ]] || die "--permission-mode requires a mode"; OPT_permission_mode="$2"; shift ;;
+            --) shift; while [[ $# -gt 0 ]]; do pos+=("$1"); shift; done; break ;;
+            -*) die "spawn: unknown flag '$1' (see $PROG help)" ;;
+            *)  pos+=("$1") ;;
+        esac
+        shift
+    done
+    local raw_path="${pos[0]:-}" name="${pos[1]:-}"
+    [[ -z "$raw_path" ]] && { usage; exit 2; }
+
+    AGENT="${OPT_agent:-$CFG_default_agent}"
+    known_agent "$AGENT" || die "unknown agent '$AGENT' — built-in: claude, codex; others need [agents.$AGENT] command = \"…\" in $CONFIG_FILE"
+    AGENT_BIN=$(ag bin) || die "$AGENT: executable not found (set [agents.$AGENT] bin in $CONFIG_FILE)"
+
+    local abs_path
+    abs_path=$(python3 -c 'import os,sys; print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$raw_path")
+    [[ -d "$abs_path" ]] || mkdir -p "$abs_path"
+    local title; title=$(make_title "$name" "$(basename "$abs_path")")
+    local backend; backend=$(pick_backend)
+    [[ "$backend" == none ]] && die "no session backend available (install tmux or herdr)"
+    ag pretrust "$abs_path"
+    "${backend}_spawn" "$abs_path" "$title" "$show_url" "$start_prompt"
+}
+
+# Report Remote Control (claude) or plain readiness, shared by both backends.
+print_status() {   # print_status <rc_active 0|1> <show_url> <url> <id-for-refresh> <check-hint>
+    local rc="$1" show_url="$2" url="$3" id="$4" hint="$5"
+    if ! ag has_rc; then printf 'STATUS:  ready (%s has no Remote Control chat — attach via the backend)\n' "$AGENT"; return 0; fi
+    if (( show_url )); then
+        if [[ -n "$url" ]]; then printf 'URL:     %s\n' "$url"
+        elif (( rc )); then printf 'URL:     <RC active; link not captured — run: %s refresh %q>\n' "$PROG" "$id"
+        else printf 'URL:     <remote-control did not come up within %ss — %s>\n' "$URL_TIMEOUT_S" "$hint"; fi
+    elif (( rc )); then printf 'STATUS:  remote-control active\n'
+    else printf 'STATUS:  remote-control did NOT activate within %ss — %s\n' "$URL_TIMEOUT_S" "$hint"; fi
+}
+
+resolve_any() {
+    local q="$1" b out rc errs=""
+    R_BACKEND="" R_ID=""
+    while IFS= read -r b; do
+        [[ -n "$b" ]] || continue
+        if out=$("${b}_resolve" "$q" 2>&1); then R_BACKEND="$b"; R_ID="$out"; return 0; fi
+        rc=$?; (( rc == 2 )) && { echo "$out" >&2; return 2; }
+        errs+="$b: $out"$'\n'
+    done < <(search_backends)
+    printf 'no such session: %s\n%s' "$q" "$errs" >&2
+    return 1
+}
+
+cmd_ls() {
+    local b any=0
+    while IFS= read -r b; do [[ -n "$b" ]] || continue; any=1; echo "## $b"; "${b}_ls"; done < <(search_backends)
+    (( any )) || echo "(no session backend available — install tmux or herdr)"
+}
+
+cmd_agents() {
+    local a p
+    printf '%-10s %-8s %s\n' AGENT DEFAULT EXECUTABLE
+    for a in $AGENTS_CONFIGURED; do
+        AGENT="$a"
+        if known_agent "$a"; then p=$(ag bin 2>/dev/null) || p="(not found)"; else p="(no command configured)"; fi
+        printf '%-10s %-8s %s\n' "$a" "$([[ "$a" == "$CFG_default_agent" ]] && echo yes)" "$p"
+    done
+}
+
+cmd_send() {
+    local raw=0
+    [[ "${1:-}" == "--raw" ]] && { raw=1; shift; }
+    local q="${1:-}"; shift || true
+    local text="$*"
+    [[ -n "$q" ]] || die "send: usage: $PROG send [--raw] <session> <text…>"
+    [[ -n "$text" ]] || die "send: nothing to send"
+    resolve_any "$q" || exit 1
+    local from="" cb; cb=$(current_backend)
+    if (( !raw )) && [[ "$cb" != none ]]; then
+        from=$("${cb}_whoami" 2>/dev/null || true)
+        [[ -n "$from" ]] && text="$(make_header "$from") ${text}"
+    fi
+    "${R_BACKEND}_send" "$R_ID" "$text" "$from"
+}
+
+cmd_kill() {
+    case "${1:-}" in
+        "") echo "$PROG kill: missing <session> or --all" >&2; exit 2 ;;
+        --all) local b; while IFS= read -r b; do [[ -n "$b" ]] && "${b}_kill_all"; done < <(search_backends) ;;
+        *) resolve_any "$1" || exit 1; "${R_BACKEND}_kill" "$R_ID" ;;
+    esac
+}
+
+cmd_refresh() {
+    [[ -n "${1:-}" ]] || { echo "usage: $PROG refresh <session>" >&2; exit 2; }
+    resolve_any "$1" || exit 1
+    "${R_BACKEND}_refresh" "$R_ID"
+}
+
+cmd_self_close() {
+    local cb; cb=$(current_backend)
+    [[ "$cb" == none ]] && die "self-close: not inside a tmux or herdr session"
+    if command -v claude-keep >/dev/null 2>&1; then
+        claude-keep rm >/dev/null 2>&1 && echo "deregistered from claude-keep" || echo "note: not tracked by claude-keep"
+    fi
+    "${cb}_self_close"
+}
+
+cmd_heal() {
+    backend_available herdr || die "heal: herdr is not running here (heal is herdr-only)"
+    herdr_heal "$@"
+}
+
+# ---------------------------------------------------------------------------
+_args=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --backend) [[ -n "${2:-}" ]] || die "--backend requires tmux|herdr|auto"; OPT_backend="$2"; shift 2 ;;
+        --backend=*) OPT_backend="${1#--backend=}"; shift ;;
+        *) _args+=("$1"); shift ;;
+    esac
+done
+set -- "${_args[@]+"${_args[@]}"}"
+
+load_config
+# shellcheck source=../lib/agents.sh
+source "$SCRIPT_ROOT/lib/agents.sh"
+# shellcheck source=../lib/backend-tmux.sh
+source "$SCRIPT_ROOT/lib/backend-tmux.sh"
+# shellcheck source=../lib/backend-herdr.sh
+source "$SCRIPT_ROOT/lib/backend-herdr.sh"
+
+case "${1:-}" in
+    -h|--help|help) usage ;;
+    -V|--version|version) cmd_version ;;
+    "")         usage; exit 2 ;;
+    ls|list)    cmd_ls ;;
+    agents)     cmd_agents ;;
+    kill)       shift; cmd_kill "$@" ;;
+    spawn)      shift; cmd_spawn "$@" ;;
+    refresh)    shift; cmd_refresh "$@" ;;
+    send)       shift; cmd_send "$@" ;;
+    self-close) cmd_self_close ;;
+    heal)       shift; cmd_heal "$@" ;;
+    config)     shift; cmd_config "$@" ;;
+    *)          die "unknown command '$1'. To spawn a session: $PROG spawn <path> [name].
+   Subcommands: spawn · ls · send · kill · refresh · self-close · heal · agents · config · version · help" ;;
+esac

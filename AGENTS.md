@@ -1,0 +1,40 @@
+# agent-sessions — agent guide
+
+Spawn, message and close **coding-agent sessions** (Claude Code, Codex, any CLI agent) in **herdr**
+or **tmux**. Agent and backend come from `~/.config/agent-sessions/config.toml` (`default_agent`,
+`backend = auto`). Claude sessions appear as a Remote Control chat on the user's device. Second
+skill: **herdr-migration** (tmux → herdr, nothing lost).
+
+- **Claude Code / Cursor / Codex** — [`skills/agent-sessions/SKILL.md`](skills/agent-sessions/SKILL.md),
+  [`skills/herdr-migration/SKILL.md`](skills/herdr-migration/SKILL.md) (via `.claude-plugin/`,
+  `.cursor-plugin/`, `.codex-plugin/`).
+- **Gemini** — reads this file (`gemini-extension.json` → `contextFileName: AGENTS.md`).
+
+Requires `python3`, tmux and/or herdr, and the agents you run.
+
+## Cheat sheet
+
+```bash
+agent-sessions spawn <path> [name] [--agent claude|codex|<name>] [--prompt T | --prompt-file F] [--model M] [--effort E]
+agent-sessions ls                              # every backend, every agent
+agent-sessions send [--raw] <session> <text…>  # message a LIVE session (from/reply header)
+agent-sessions kill <session> | --all          # close (processes included)
+agent-sessions self-close                      # from INSIDE a session: deregister from claude-keep + close itself
+agent-sessions refresh <session>               # Claude: fresh Remote Control URL
+agent-sessions heal [--dry-run]                # herdr: restore launch flags after a herdr restart
+agent-sessions agents | config show
+agent-sessions --backend tmux|herdr <cmd>
+```
+
+## Layout
+
+`bin/agent-sessions` = core (settings, arg parsing, dispatch). `lib/agents.sh` = agent profiles
+(claude, codex, generic). `lib/backend-tmux.sh`, `lib/backend-herdr.sh` (+ `lib/herdr_helper.py`)
+= backends with one contract (top of `lib/backend-tmux.sh`). `lib/config.py` loads settings.
+
+## Maintainer note
+
+Changing a skill or its payload? It reaches installed plugins **only after a release** —
+`scripts/bump.sh <v>` → commit → tag `vX.Y.Z` → GitHub release → `/plugin update`. A commit on
+`main` alone propagates nothing (Claude/Codex cache plugins by version string). Full rule and the
+MAJOR/MINOR/PATCH guidance: the `skill-builder` skill, §7.

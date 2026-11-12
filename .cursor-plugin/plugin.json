@@ -1,0 +1,23 @@
+{
+  "name": "agent-sessions",
+  "displayName": "Claude Remote Launcher",
+  "description": "Spawn, message and close coding-agent sessions — Claude Code, Codex or any CLI agent — in herdr or tmux, from one settings file; plus a tmux→herdr migration skill — skill + CLI.",
+  "version": "1.0.0",
+  "author": {
+    "name": "superbereza"
+  },
+  "homepage": "https://github.com/superbereza/agent-sessions",
+  "repository": "https://github.com/superbereza/agent-sessions",
+  "keywords": [
+    "claude-code",
+    "codex",
+    "agents",
+    "sessions",
+    "herdr",
+    "tmux",
+    "remote-control",
+    "cli",
+    "skills"
+  ],
+  "skills": "./skills/"
+}
