@@ -9,7 +9,7 @@
 # Backend contract: see lib/backend-tmux.sh.
 
 _H() { local h; h=$(resolve_herdr) || die "herdr not found (set herdr_bin in $CONFIG_FILE)"; "$h" "$@"; }
-_hh() { local h; h=$(resolve_herdr) || die "herdr not found"; HERDR_BIN="$h" AS_REGISTRY="$REGISTRY" python3 "$SCRIPT_ROOT/lib/herdr_helper.py" "$@"; }
+_hh() { local h; h=$(resolve_herdr) || die "herdr not found"; HERDR_BIN="$h" AS_REGISTRY="$REGISTRY" AS_AGENT="${OPT_agent:-}" python3 "$SCRIPT_ROOT/lib/herdr_helper.py" "$@"; }
 _jget() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 _json_args() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$@"; }
 

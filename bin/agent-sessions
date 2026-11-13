@@ -181,6 +181,8 @@ Spawn flags:
   --model, -m M  --effort, -e E  --permission-mode PM     override [agents.<name>] for this session
   --url, -u               Claude: also print the claude.ai/code URL
 Global:  --backend tmux|herdr|auto
+         --agent NAME on send/kill/refresh: only look at sessions of that agent
+         (e.g. a workspace holding both a claude and a codex pane)
 
 [name] = session title. Default: rc_prefix + folder name; a name with "/" is used verbatim.
 Settings: $CONFIG_FILE
@@ -188,7 +190,6 @@ EOF
 }
 
 # ---------------------------------------------------------------------------
-OPT_resume="" OPT_model="" OPT_effort="" OPT_permission_mode="" OPT_backend="" OPT_agent=""
 cmd_spawn() {
     local show_url=0 start_prompt="" f
     local -a pos=()
@@ -311,11 +312,14 @@ cmd_heal() {
 }
 
 # ---------------------------------------------------------------------------
+OPT_resume="" OPT_model="" OPT_effort="" OPT_permission_mode="" OPT_backend="" OPT_agent=""
 _args=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --backend) [[ -n "${2:-}" ]] || die "--backend requires tmux|herdr|auto"; OPT_backend="$2"; shift 2 ;;
         --backend=*) OPT_backend="${1#--backend=}"; shift ;;
+        --agent) [[ -n "${2:-}" ]] || die "--agent requires a name"; OPT_agent="$2"; shift 2 ;;   # spawn: which agent; send/kill/refresh: filter
+        --agent=*) OPT_agent="${1#--agent=}"; shift ;;
         *) _args+=("$1"); shift ;;
     esac
 done

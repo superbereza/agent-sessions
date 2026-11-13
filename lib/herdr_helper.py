@@ -11,6 +11,7 @@ Subcommands:
   slug TITLE | taken NAME | ls | resolve QUERY | whoami | pane-of TARGET | pids PANE
   bridge PANE | ws-panes WS | reg-put KEY JSON | reg-del KEY | reg-get KEY | heal-plan
 """
+import glob
 import json
 import os
 import re
@@ -64,6 +65,31 @@ def title_from_argv(argv):
     return ""
 
 
+def transcript_title(agent, uuid):
+    """Claude keeps the chat title in its transcript (custom-title / agent-name events) and it
+    survives a bare `claude --resume` — the only local source of the title for sessions herdr
+    resumed by itself or that someone else started. Reads only the tail of the file."""
+    if agent != "claude" or not re.match(r"^[0-9a-f-]{36}$", uuid or ""):
+        return ""
+    for f in glob.glob(os.path.expanduser(f"~/.claude/projects/*/{uuid}.jsonl")):
+        try:
+            with open(f, "rb") as fh:
+                fh.seek(0, 2); size = fh.tell(); fh.seek(max(0, size - 1_048_576))
+                tail = fh.read().decode("utf-8", "ignore")
+        except Exception:
+            continue
+        for line in reversed(tail.splitlines()):
+            if '"custom-title"' in line or '"agent-name"' in line:
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    continue
+                t = d.get("customTitle") or d.get("agentName") or ""
+                if t:
+                    return t
+    return ""
+
+
 def reg_load():
     try:
         return json.load(open(REG))
@@ -102,7 +128,9 @@ def live_rows():
         seen.add(pane)
         name = a.get("name") or ""
         ent = reg.get(name) or (by_pane.get(pane) or (None, {}))[1]
-        title = title_from_argv(fg_argv(pane)) or ent.get("title", "")
+        uuid = (a.get("agent_session") or {}).get("value", "")
+        title = (title_from_argv(fg_argv(pane)) or ent.get("title", "")
+                 or transcript_title(a.get("agent", ""), uuid))
         rows.append({"key": name or pane, "name": name, "pane": pane, "ws": a.get("workspace_id", ""),
                      "status": a.get("agent_status", ""), "title": title, "cwd": a.get("cwd", ""),
                      "uuid": (a.get("agent_session") or {}).get("value", ""),
@@ -147,11 +175,12 @@ def main():
     elif cmd == "resolve":
         q = args[0]
         rows = live_rows()
+        want = os.environ.get("AS_AGENT", "")
+        if want:
+            rows = [r for r in rows if r["agent"] == want]
         hits = [r for r in rows if q in (r["name"], r["pane"]) or (r["title"] and r["title"] == q)]
-        if not hits:
-            hits = [r for r in rows if r["label"] and r["label"] == q]
-        if not hits:
-            hits = [r for r in rows if r["title"] and r["title"].endswith("/" + q)]
+        if not hits:   # workspace label or the title's tail after "device/"
+            hits = [r for r in rows if (r["label"] and r["label"] == q) or (r["title"] and r["title"].endswith("/" + q))]
         if len(hits) == 1:
             print(f"{hits[0]['key']}\t{hits[0]['agent']}")
             return
@@ -159,7 +188,9 @@ def main():
             print(f"ambiguous session '{q}' — matches:")
             for r in hits:
                 print(f"  {r['title'] or r['label'] or '-'}  ({r['agent']}, name {r['name'] or '-'}, pane {r['pane']})")
-            print("be more specific (use the agent name or pane id).")
+            kinds = sorted({r["agent"] for r in hits})
+            hint = f" or add --agent {kinds[0]}" if len(kinds) == len(hits) else ""
+            print(f"be more specific: use the pane id{hint}.")
             sys.exit(2)
         print(f"no such herdr session: {q}")
         sys.exit(1)

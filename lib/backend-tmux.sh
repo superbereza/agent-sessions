@@ -143,6 +143,10 @@ tmux_resolve() {
     local q="$1" names n
     local -a hits=()
     names=$(_tmux_ours)
+    if [[ -n "${OPT_agent:-}" && -n "$names" ]]; then
+        local pre; AGENT="$OPT_agent"; pre=$(ag tmux_prefix)
+        names=$(printf '%s\n' "$names" | grep -F -- "${pre}${EM}" || true)
+    fi
     [[ -n "$names" ]] || { echo "no agent tmux sessions running"; return 1; }
     while IFS= read -r n; do [[ "$n" == "$q" ]] && { printf '%s\n' "$n"; return 0; }; done <<< "$names"
     while IFS= read -r n; do [[ "$(_tmux_title "$n")" == "$q" ]] && hits+=("$n"); done <<< "$names"

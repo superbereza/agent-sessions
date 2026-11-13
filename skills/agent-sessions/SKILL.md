@@ -43,6 +43,7 @@ the user reaches them through herdr (`herdr agent attach <name>`, herdr's web UI
 | `--model, -m` / `--effort, -e` / `--permission-mode` | Override the agent's settings for this session |
 | `--url, -u` | Claude: also print the claude.ai/code link |
 | `--backend tmux\|herdr` | (any command) override the backend |
+| `--agent <name>` on `send` / `kill` / `refresh` | only consider sessions of that agent |
 
 `[name]` = session title (and Claude's chat title): `rc_prefix` + folder name by default; a name
 with `/` is used verbatim. An exact duplicate is numbered `name-2`.
@@ -97,9 +98,13 @@ defaults.
 
 ## Referring to sessions
 
-`send` / `kill` / `refresh` accept: the full title, its tail after `device/`, a herdr workspace
-label, agent name or pane id (`w4:p1`), or the tmux name (`cc—…` claude, `cx—…` codex,
-`<agent>—…` others). Ambiguous → error listing matches (never a guess).
+`send` / `kill` / `refresh` accept what you'd say out loud: the **chat title as on the phone**
+(`dev-serv-in/fleetos-park-tz`), its tail after `device/` (`fleetos-park-tz`), the herdr workspace
+label (`park-tz`), an agent name or pane id (`w4:p1`), or the tmux name (`cc—…` claude, `cx—…` codex,
+`<agent>—…` others). For Claude sessions the title is found even when herdr resumed them bare or
+another tool started them — it is read from the session's transcript (`custom-title`).
+Ambiguous → error listing matches (never a guess). A workspace often holds **two agents** (e.g. a
+claude and a codex pane): add `--agent claude|codex` to pick one, or use the pane id.
 
 ## Messaging — `send`
 
