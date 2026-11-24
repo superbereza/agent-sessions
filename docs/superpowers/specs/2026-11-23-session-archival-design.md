@@ -81,6 +81,21 @@ the same paper" + `heal` re-attaches Remote Control.
 - Memory heritage: the herdr-migration skill already treats **< ~800 MB available** as a
   stop line; reuse a comparable threshold.
 
+## Current state (confirmed on india, 2026-11-24)
+
+- **~42 live claude/codex agents; 33 now registered** in `herdr-sessions.json` (was 1 at
+  first review — the owner has since adopted the fleet). The RAM pain is now within the
+  tracked set, which is why registered-only reap is viable.
+- A registry entry carries `agent`, `cwd`, `params` (`permission_mode`/`model`/`effort`),
+  `args`, `title`, `pane`, `workspace` — **but not the session uuid** (taken live from
+  herdr at archive time).
+- herdr auto-resumed panes run a **bare** argv (`claude --resume <uuid>`); the registry,
+  not the live process, is the source of a session's flags.
+- herdr gives **no activity timestamp** — only `agent_status`, `focused`, and monotonic
+  seqs → idle must be self-tracked (above).
+- `~/.local/share/agent-sessions/` does not exist yet; `~/dev/HERDR-SESSIONS.md` (the
+  shelf this replaces) does.
+
 ## Approaches considered
 
 **1. Adopt attic as the herdr mechanism (fork + bump the protocol pin), merge-view
@@ -104,11 +119,21 @@ path (A) still works today as a zero-build fallback.
 
 ## The design
 
-### Inventory (single source)
+### Inventory (the parked-session store)
 `~/.local/share/agent-sessions/archive/` — one **JSON manifest per archive**
-(`id`, `agent`, `cwd`, `session_uuid`, `chat_title`, `resume_argv`, `archived_at`,
-optional scrollback-snapshot ref, `pinned`/`snoozed_until`, `restored_at[]`) plus an
-index for fast listing. This is the registry that replaces `HERDR-SESSIONS.md`.
+(`id`, `agent`, `cwd`, `session_uuid`, `chat_title`, saved flags
+[`permission_mode`/`model`/`effort`/`args`], `resume_argv`, `archived_at`, optional
+scrollback-snapshot ref, `pinned`/`snoozed_until`, `restored_at[]`) plus an index for
+fast listing. It is built at archive time from the session's `herdr-sessions.json` entry
+(agent/cwd/flags/title) + the live `session_uuid` from herdr (`agent_session.value`, not
+stored in the registry).
+
+This **coexists** with the live registry, it does not subsume it: `herdr-sessions.json`
+remains the record of *live* sessions (drives `heal` / `kill --all`); the inventory is the
+record of *parked* ones. Archive moves an entry from live → inventory; restore moves it
+back. The inventory replaces only the hand-kept `HERDR-SESSIONS.md` shelf. `ls --all`
+merges live (herdr + registry) and parked (inventory) into one view — the single
+reconciled picture the owner wanted.
 
 ### CLI surface (`bin/agent-sessions`)
 `archive <session>` · `restore <id|title>` · `ls [--archived|--all]` ·
@@ -117,30 +142,51 @@ index for fast listing. This is the registry that replaces `HERDR-SESSIONS.md`.
 inventory; `--all` shows a merged, reconciled view.
 
 ### Backend seam (`lib/backend-*.sh`, contract += 3 ops)
-- `backend_list_detailed` → per pane: idle-time, focused?, agent status, session uuid.
-- `backend_archive <pane>` → close/kill to free RAM.
-- `backend_restore <manifest>` → open a pane in `cwd`, run `resume_argv`.
+- `backend_list_detailed` → per pane: focused?, agent status, session uuid, and
+  **idle-time**. herdr exposes no wall-clock activity timestamp (only `agent_status` +
+  monotonic seqs), so idle-time is **self-tracked**: each `tick` samples
+  status/`state_change_seq` into a small state file and derives elapsed idle from **when
+  agent-sessions first saw the session idle** — not from herdr. On a cold tracker nothing
+  is reap-eligible until the floor elapses from first observation (safe cold start).
+- `backend_archive <pane>` → **close the whole workspace/group** (not just the pane) to
+  actually free RAM *and* stop herdr from auto-resuming the agent you just reaped.
+- `backend_restore <manifest>` → create a fresh workspace in `cwd`, run the launch.
 v1: herdr only; tmux stubs return "not implemented."
 
 ### Agent seam (`lib/agents.sh`)
-- `agent_resumable <pane>` → claude: the transcript-on-disk gate; others refuse.
-- `agent_resume_argv <uuid>` → claude: `claude --resume <uuid>`.
+- `agent_resumable <pane>` → claude: the gate is **agent is claude AND `session_uuid`
+  present AND the transcript `~/.claude/projects/<cwd-encoded>/<uuid>.jsonl` exists and is
+  non-empty** (attic's exact check — a fresh session has a uuid before its transcript is
+  flushed, and resuming that yields an empty chat). Others refuse.
+- `agent_resume_argv <uuid>` → claude: `claude --resume <uuid>` (+ saved flags at restore).
 v1: claude only; codex refuses to be archived (honest, like attic).
 
 ### Reap policy
-Candidate = agent pane AND not pinned/snoozed AND not focused AND status ∉
-{working, blocked} AND idle ≥ floor AND resumable. **Trigger** = free RAM below a
-threshold. **Order** = longest-idle first. **Cap** ≤ N per tick. Optional hard-age cap
-(default off). **Default mode = dry-run (soak)**: `tick` logs verdicts and archives
-nothing until a config flag turns it live.
+Candidate = **registered in `herdr-sessions.json`** AND agent pane AND not pinned/snoozed
+AND not focused AND status ∉ {working, blocked} AND idle ≥ floor AND resumable.
+**Trigger** = free RAM below a threshold. **Order** = longest-idle first. **Cap** ≤ N per
+tick. Optional hard-age cap (default off). **Default mode = dry-run (soak)**: `tick` logs
+verdicts and archives nothing until a config flag turns it live.
+
+**Registered-only is deliberate** (resolves the "cover all vs only-ours" fork): a
+registered session's flags are known (see below), so its restore is *faithful*; an
+unregistered agent's original permission-mode/model are recorded nowhere, so reaping it
+would risk the "lose flags on restore" anti-goal. As of 2026-11-24 the fleet is largely
+adopted (33 of ~42 live agents registered), so registered-only still frees real RAM.
+Unregistered agents are **shown** in `ls --all` (visibility) but **not auto-reaped**;
+`ls` offers to adopt them so they become reap-eligible with faithful restore.
 
 ### tick driver
 systemd `--user` timer `agent-sessions-archive.timer` → `agent-sessions tick`.
 
-### Restore + heal
-`restore` reopens the pane and resumes, then runs the existing `heal` path to re-attach
-the RC chat title / permission mode / model. Non-destructive: the archive stays, the
-manifest gains a `restored_at` entry.
+### Restore (full relaunch, not bare + heal)
+`restore` rebuilds the launch from the manifest — `agent`, `cwd`, saved flags
+(`permission_mode`, `model`, `effort`, `args`), chat `title` for the RC name — plus the
+`session_uuid`, and relaunches **with those flags directly** (not a bare `--resume` left
+for `heal` to patch). It then re-adds the session to `herdr-sessions.json`. This avoids
+adding single-session targeting to `heal` (which stays as-is for the bulk herdr-restart
+case) and guarantees RC/permission/model come back correct. Non-destructive: the archive
+stays; the manifest gains a `restored_at` entry.
 
 ### Phone restore page (B)
 A small tailnet-published page (via the `tailnet-publish` skill / `tailscale serve`, like
