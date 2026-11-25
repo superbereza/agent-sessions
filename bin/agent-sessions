@@ -167,8 +167,11 @@ Usage:
   $PROG send [--raw] <session> <text…>   Message a LIVE session (adds a "from … — to reply" header)
   $PROG kill <session> | --all           Close a session (its processes included)
   $PROG self-close                       From INSIDE a session: deregister from claude-keep, close itself
-  $PROG refresh <session>                Claude: re-issue /remote-control for a fresh URL
+  $PROG refresh <session>                Claude: re-issue /remote-control for a fresh URL (same chat)
+  $PROG reconnect <session> | --all      Claude: release the stale RC chat + relaunch → FRESH named
+                                         chat under the CURRENT account (use after an account switch)
   $PROG heal [--dry-run]                 herdr: relaunch sessions herdr auto-resumed WITHOUT their flags
+                                         (auto-runs reconnect on all if the claude.ai account changed)
   $PROG agents                           Which agents are known here and their executables
   $PROG config [show|path|init|edit]     Settings
   $PROG version | help
@@ -311,6 +314,15 @@ cmd_heal() {
     herdr_heal "$@"
 }
 
+cmd_reconnect() {
+    backend_available herdr || die "reconnect: herdr is not running here (reconnect is herdr-only)"
+    case "${1:-}" in
+        "")    echo "$PROG reconnect: missing <session> or --all" >&2; exit 2 ;;
+        --all) herdr_reconnect_all ;;
+        *)     herdr_reconnect "$1" ;;
+    esac
+}
+
 # ---------------------------------------------------------------------------
 OPT_resume="" OPT_model="" OPT_effort="" OPT_permission_mode="" OPT_backend="" OPT_agent=""
 _args=()
@@ -345,7 +357,8 @@ case "${1:-}" in
     send)       shift; cmd_send "$@" ;;
     self-close) cmd_self_close ;;
     heal)       shift; cmd_heal "$@" ;;
+    reconnect)  shift; cmd_reconnect "$@" ;;
     config)     shift; cmd_config "$@" ;;
     *)          die "unknown command '$1'. To spawn a session: $PROG spawn <path> [name].
-   Subcommands: spawn · ls · send · kill · refresh · self-close · heal · agents · config · version · help" ;;
+   Subcommands: spawn · ls · send · kill · refresh · reconnect · self-close · heal · agents · config · version · help" ;;
 esac

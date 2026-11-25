@@ -182,11 +182,132 @@ herdr_self_close() {
     else _H pane close "$pane" >/dev/null; fi
 }
 
+# --- account-change aware reconnect ------------------------------------------
+# A relaunch ALONE re-attaches the conversation's existing server-side RC chat
+# (tengu_bridge_unarchive_on_resume) and keeps its old name + old-account binding —
+# so after the signed-in claude.ai account changes, every session still "runs with
+# its flags" (heal-plan says nothing to do) yet its RC chat is dead. To get a FRESH,
+# correctly-named chat under the CURRENT account you must first DISCONNECT the stale
+# chat via the /remote-control dialog, then relaunch with the --remote-control flag.
+# `reconnect` does that; `heal` delegates to it when it notices the account changed.
+ACCOUNT_FILE="${CFG_DIR:-$HOME/.config/agent-sessions}/account"
+
+_herdr_remember_account() {
+    local a; a=$(_hh account 2>/dev/null | cut -f1)
+    [[ -n "$a" ]] && { mkdir -p "$(dirname "$ACCOUNT_FILE")"; printf '%s\n' "$a" > "$ACCOUNT_FILE"; }
+}
+
+# Drive /remote-control → "Disconnect this session", releasing the server chat so a
+# relaunch builds a new one. Returns 0 (no-op) when no RC bridge is attached.
+_herdr_disconnect_rc() {   # <name/target> <pane>
+    local target="$1" pane="$2" screen
+    _hh bridge "$pane" || return 0
+    _H pane send-keys "$pane" Escape >/dev/null 2>&1; sleep 0.6
+    _H agent prompt "$target" "/remote-control" >/dev/null 2>&1; sleep 2
+    screen=$(_H pane read "$pane" --source visible --lines 18 2>/dev/null || true)
+    if ! printf '%s' "$screen" | grep -q "Disconnect this session"; then
+        _H pane send-keys "$pane" Enter >/dev/null 2>&1; sleep 1.5
+        screen=$(_H pane read "$pane" --source visible --lines 18 2>/dev/null || true)
+    fi
+    printf '%s' "$screen" | grep -q "Disconnect this session" \
+        || { _H pane send-keys "$pane" Escape >/dev/null 2>&1; return 1; }
+    _H pane send-keys "$pane" Up >/dev/null 2>&1; sleep 0.4
+    _H pane send-keys "$pane" Up >/dev/null 2>&1; sleep 0.4
+    _H pane send-keys "$pane" Enter >/dev/null 2>&1; sleep 2.5
+    _H pane read "$pane" --source visible --lines 12 2>/dev/null | grep -q "Remote Control disconnected"
+}
+
+# Relaunch one claude session with its saved flags + --resume, answering the
+# "Resume this conversation?" dialog big/old convos pop and waiting for RC to
+# re-attach — verified by the bridge, NOT pane text (artifact-monitor spam floods
+# it on huge sessions). Echoes the new RC URL, or "ok" when attached but off-screen.
+_herdr_relaunch_resumed() {   # <name> <pane> <uuid> <ent>
+    local name="$1" pane="$2" uuid="$3" ent="$4" i sc cand url=""
+    AGENT=claude
+    OPT_permission_mode=$(printf '%s' "$ent" | _jget 'd["params"]["permission_mode"]')
+    OPT_model=$(printf '%s' "$ent" | _jget 'd["params"]["model"]')
+    OPT_effort=$(printf '%s' "$ent" | _jget 'd["params"]["effort"]')
+    OPT_resume="$uuid"
+    ag args "$(printf '%s' "$ent" | _jget 'd["title"]')"
+    _H agent start "$name" --kind claude --pane "$pane" --timeout 60000 -- "${AGENT_ARGS[@]}" >/dev/null 2>&1 || true
+    OPT_permission_mode="" OPT_model="" OPT_effort="" OPT_resume=""
+    for i in $(seq 1 24); do
+        sleep "$POLL_INTERVAL_S"
+        sc=$(_H pane read "$pane" --source visible --lines 30 2>/dev/null || true)
+        printf '%s' "$sc" | grep -q "Resume this conversation" && { _H pane send-keys "$pane" Enter >/dev/null 2>&1; continue; }
+        if _hh bridge "$pane"; then
+            cand=$(printf '%s' "$sc" | grep -oE "$URL_RE" | tail -1 || true)
+            url="${cand:-ok}"; break
+        fi
+    done
+    printf '%s' "$url"
+}
+
+herdr_reconnect() {   # <target> — disconnect the stale RC chat, relaunch under the current account
+    local target="$1" info pane name agent uuid status title ent old new
+    info=$(_hh recon-of "$target") || die "reconnect: no session '$target' (live or in registry)"
+    IFS=$'\t' read -r pane name agent uuid status title <<< "$info"
+    [[ "$agent" == claude ]] || die "reconnect: only Claude sessions have Remote Control"
+    [[ -n "$pane" ]] || die "reconnect: '$target' is not live (nothing to reconnect)"
+    ent=$(_hh reg-get "$name" 2>/dev/null) || ent=$(_hh reg-get "$pane" 2>/dev/null) \
+        || die "reconnect: '$target' is not in the registry — spawn or adopt it first"
+    [[ -z "$status" || "$status" == idle || "$status" == done ]] \
+        || { echo "reconnect: skip $name ($title) — '$status', not idle; retry later"; return 0; }
+    [[ -n "$uuid" ]] || uuid=$(printf '%s' "$ent" | _jget 'd.get("uuid","")')
+    [[ -n "$uuid" ]] || die "reconnect: no conversation id for '$target'"
+    old=$(_H pane read "$pane" --source visible --lines 40 2>/dev/null | grep -oE "$URL_RE" | tail -1 || true)
+    echo "reconnect: $name ($title) — releasing stale RC chat, relaunching under the current account …"
+    # Address the LIVE pane by its pane-id: herdr knows it under a derived agent name,
+    # not our registry key, so `agent prompt <key>` would silently no-op.
+    _herdr_disconnect_rc "$pane" "$pane" || echo "  note: could not open the RC dialog to release the old chat (continuing)"
+    AGENT=claude
+    if [[ -n "$(_hh pids "$pane")" ]]; then
+        _H agent prompt "$pane" "$(ag exit_cmd)" >/dev/null 2>&1 || true
+        local gone=0; for _ in $(seq 1 60); do [[ -z "$(_hh pids "$pane")" ]] && { gone=1; break; }; sleep 0.5; done
+        (( gone )) || { echo "reconnect: $name did not exit within 30s — left as is" >&2; return 1; }
+    fi
+    sleep 5   # let the --resume lock clear; too short → relaunch silently drops to a shell
+    _hh reg-patch "$name" "{\"uuid\": \"$uuid\"}"
+    new=$(_herdr_relaunch_resumed "$name" "$pane" "$uuid" "$ent")
+    _herdr_remember_account
+    if [[ -n "$new" && "$new" != "$old" ]]; then
+        [[ "$new" == ok ]] && echo "reconnect: $name is back as '$title' (fresh RC chat)" \
+                           || echo "reconnect: $name is back as '$title' — $new"
+    else
+        echo "reconnect: $name relaunched '$title' but RC not confirmed — check: herdr agent read $pane" >&2
+        return 1
+    fi
+}
+
+herdr_reconnect_all() {
+    local k ent agent any=0
+    while IFS= read -r k; do
+        [[ -n "$k" ]] || continue
+        ent=$(_hh reg-get "$k" 2>/dev/null) || continue
+        agent=$(printf '%s' "$ent" | _jget 'd.get("agent","")')
+        [[ "$agent" == claude ]] || continue
+        _hh pane-of "$k" >/dev/null 2>&1 || { echo "reconnect: skip $k — not live"; continue; }
+        herdr_reconnect "$k" && any=1 || true
+    done < <(_hh reg-keys)
+    (( any )) || echo "(no live claude sessions in the registry to reconnect)"
+}
+
 # heal — after a herdr restart herdr resumes each agent pane bare (`claude --resume <uuid>`, …):
 # Claude's RC gets a DERIVED name, permission mode / model reset. For every registry session in
 # that state AND idle: quit the agent, relaunch it with the saved parameters + resume.
+# If the signed-in claude.ai account CHANGED, every RC chat is stale regardless of flags, so
+# heal instead reconnects every session (disconnect + relaunch) under the new account.
 herdr_heal() {
     local dry=0; [[ "${1:-}" == "--dry-run" ]] && dry=1
+    local cur stored
+    cur=$(_hh account 2>/dev/null | cut -f1); stored=$(cat "$ACCOUNT_FILE" 2>/dev/null || true)
+    if [[ -n "$cur" && -n "$stored" && "$cur" != "$stored" ]]; then
+        echo "heal: signed-in claude.ai account changed — every RC chat is stale (bound to the old account)."
+        if (( dry )); then echo "heal: (dry-run) would reconnect all registry claude sessions under the new account"; return 0; fi
+        echo "heal: reconnecting all sessions under the current account …"
+        herdr_reconnect_all; _herdr_remember_account; return 0
+    fi
+    [[ -n "$cur" && $dry -eq 0 ]] && _herdr_remember_account
     local plan; plan=$(_hh heal-plan)
     [[ -z "$plan" ]] && { echo "heal: every agent-sessions herdr session runs with its launch flags — nothing to do"; return 0; }
     local name pane uuid status agent mode ent title kind

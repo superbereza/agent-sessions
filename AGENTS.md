@@ -20,8 +20,9 @@ agent-sessions ls                              # every backend, every agent
 agent-sessions send [--raw] <session> <text…>  # message a LIVE session (from/reply header)
 agent-sessions kill <session> | --all          # close (processes included)
 agent-sessions self-close                      # from INSIDE a session: deregister from claude-keep + close itself
-agent-sessions refresh <session>               # Claude: fresh Remote Control URL
-agent-sessions heal [--dry-run]                # herdr: restore launch flags after a herdr restart
+agent-sessions refresh <session>               # Claude: fresh Remote Control URL (same chat)
+agent-sessions reconnect <session> | --all     # Claude: release stale RC chat + relaunch → fresh named chat under the CURRENT account (after an account switch)
+agent-sessions heal [--dry-run]                # herdr: restore launch flags after a herdr restart (auto-reconnects all on a claude.ai account change)
 agent-sessions agents | config show
 agent-sessions --backend tmux|herdr <cmd>
 ```

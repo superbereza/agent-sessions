@@ -229,6 +229,39 @@ def main():
             except Exception:
                 continue
         sys.exit(1)
+    elif cmd == "account":
+        # The signed-in claude.ai account (its change invalidates every RC chat).
+        try:
+            d = json.load(open(os.path.expanduser("~/.claude.json")))
+            oa = d.get("oauthAccount") or {}
+            print(f"{oa.get('accountUuid','')}\t{oa.get('emailAddress','')}")
+        except Exception:
+            print("\t")
+    elif cmd == "recon-of":
+        # Resolve a target (registry key | pane | live name | title) to everything
+        # reconnect needs, cross-referencing the registry AND the live agent list
+        # (our adopted sessions' registry key != the live derived RC name).
+        t = args[0]; reg = reg_load()
+        ent = key = pane = None
+        if t in reg:
+            key, ent, pane = t, reg[t], reg[t].get("pane")
+        else:
+            for k, v in reg.items():
+                if t in (k, v.get("pane"), v.get("title")):
+                    key, ent, pane = k, v, v.get("pane"); break
+        la = None
+        for a in agents():
+            if t in (a.get("name"), a.get("pane_id")) or (pane and a.get("pane_id") == pane):
+                la = a; break
+        if la is None and ent is None:
+            sys.exit(1)
+        p = (la or {}).get("pane_id") or pane or ""
+        name = key or (la or {}).get("name") or p
+        uuid = ((la or {}).get("agent_session") or {}).get("value", "") or (ent or {}).get("uuid", "") or ""
+        status = (la or {}).get("agent_status", "") or ""
+        agent = (la or {}).get("agent", "") or (ent or {}).get("agent", "") or ""
+        title = (ent or {}).get("title", "") or name
+        print(f"{p}\t{name}\t{agent}\t{uuid}\t{status}\t{title}")
     elif cmd == "ws-panes":
         r = herdr("workspace", "get", args[0]) or {}
         print((r.get("workspace") or {}).get("pane_count", 0))

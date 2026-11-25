@@ -27,8 +27,9 @@ the user reaches them through herdr (`herdr agent attach <name>`, herdr's web UI
 | `agent-sessions send [--raw] <session> <text…>` | Message a **live** session, with a from/reply header (`--raw` omits it) |
 | `agent-sessions kill <session>` / `kill --all` | Close; processes are made sure to be gone. `--all` on herdr touches only sessions agent-sessions spawned |
 | `agent-sessions self-close` | From **inside** a session: deregister from claude-keep, close itself |
-| `agent-sessions refresh <session>` | Claude: re-issue `/remote-control` for a fresh URL |
-| `agent-sessions heal [--dry-run]` | herdr: relaunch sessions herdr auto-resumed without their flags |
+| `agent-sessions refresh <session>` | Claude: re-issue `/remote-control` for a fresh URL (**same** chat) |
+| `agent-sessions reconnect <session>` / `reconnect --all` | Claude: release the stale RC chat + relaunch → a **fresh, correctly-named** chat under the **current** claude.ai account. Use after an account/org switch, or when a session's RC chat kept a wrong/auto name |
+| `agent-sessions heal [--dry-run]` | herdr: relaunch sessions herdr auto-resumed without their flags (and auto-runs `reconnect --all` when it detects the claude.ai account changed) |
 | `agent-sessions agents` | Known agents and their executables |
 | `agent-sessions config [show\|path\|init\|edit]` | Settings |
 
@@ -141,6 +142,37 @@ orphan in tmux, pinning RAM). Never the app's "end chat" — that leaves the pro
   ```
   Known first-run dialogs: Claude "Resume session?" → pick the full resume; Codex "1 hook needs
   review" (herdr's hook, once after `herdr integration install codex`) → `t` to trust, then `esc`.
+
+## Remote Control: account switches & renaming (`reconnect`)
+
+The RC chat name is fixed **server-side when the chat is first created** — a relaunch (incl.
+`heal`) only **re-attaches the conversation's existing chat** (`tengu_bridge_unarchive_on_resume`)
+and **keeps its old name and old-account binding**; the `--remote-control '<name>'` flag is honored
+**only for a brand-new chat**. Two fallouts:
+
+- **The signed-in claude.ai account / org changes on the machine** (e.g. a different login): *every*
+  session's RC goes dead at once — the pane shows `Remote Control disconnected — signed-in claude.ai
+  account or organization changed on this machine`. The sessions still run with their flags, so
+  `heal` on its own would say "nothing to do".
+- **A chat kept a wrong/auto name** (`<hostname>-<rand>` like `vm15925263-example-com-zippy-cookie`,
+  or a derived `ai-sdlc-3b`) — typically because RC was enabled *after* launch via a `/remote-control`
+  slash instead of the launch flag.
+
+**Fix — `agent-sessions reconnect`:** it releases the stale chat (drives `/remote-control` →
+"Disconnect this session") and relaunches with the saved `--remote-control '<title>'` → a **fresh,
+correctly-named** chat under the current account. `reconnect --all` does every registry claude
+session; `reconnect <session>` does one. It only touches **idle** sessions and verifies a **new**
+chat URL. `heal` detects an account change (it compares `~/.claude.json` `oauthAccount.accountUuid`
+against the last seen, stored at `config dir/account`) and runs `reconnect --all` for you.
+
+- The old auto-named chats **don't pile up**: disconnecting releases them, so no stale duplicates
+  linger on the device.
+- Never enable RC with a post-launch `/remote-control` slash to *name* a chat — it creates an
+  auto-named chat you then have to `reconnect`. Name at launch (spawn does this).
+- Big/old conversations pop a "Resume this conversation? 1. Resume / 2. Start new" dialog on
+  relaunch — `reconnect` answers **1** (never 2 — it discards). RC can take 30–60 s to re-attach on
+  huge sessions and the "…is active" line gets flooded off-screen by artifact-monitor lines;
+  attach is confirmed via the state-file bridge, not the pane text.
 
 ## Reporting back
 
