@@ -413,6 +413,8 @@ source "$SCRIPT_ROOT/lib/backend-tmux.sh"
 source "$SCRIPT_ROOT/lib/backend-herdr.sh"
 # shellcheck source=../lib/backend-bb.sh
 source "$SCRIPT_ROOT/lib/backend-bb.sh"
+# shellcheck source=../lib/autoresolve.sh
+source "$SCRIPT_ROOT/lib/autoresolve.sh"
 
 case "${1:-}" in
     -h|--help|help) usage ;;

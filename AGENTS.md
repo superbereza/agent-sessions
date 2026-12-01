@@ -31,8 +31,11 @@ agent-sessions --backend tmux|herdr|bb <cmd>   # bb (getbb.app) = opt-in; a thre
 ## Layout
 
 `bin/agent-sessions` = core (settings, arg parsing, dispatch). `lib/agents.sh` = agent profiles
-(claude, codex, generic). `lib/backend-tmux.sh`, `lib/backend-herdr.sh` (+ `lib/herdr_helper.py`)
-= backends with one contract (top of `lib/backend-tmux.sh`). `lib/config.py` loads settings.
+(claude, codex, generic). `lib/backend-tmux.sh`, `lib/backend-herdr.sh`, `lib/backend-bb.sh`
+(+ `lib/herdr_helper.py`) = backends with one contract (top of `lib/backend-tmux.sh`).
+`lib/autoresolve.sh` = a table of startup-prompt rules (`scope|pattern|keys`) the launcher uses
+to auto-dismiss things that eat keystrokes or block a spawn (oh-my-zsh update prompt, agent
+modals) — **add a rule = add a line** to `_autoresolve_rules`. `lib/config.py` loads settings.
 
 ## Maintainer note
 

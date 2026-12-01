@@ -28,6 +28,7 @@ herdr_spawn() {
     ws=$(printf '%s' "$ws_json" | _jget 'd["result"]["workspace"]["workspace_id"]')
     pane=$(printf '%s' "$ws_json" | _jget 'd["result"]["root_pane"]["pane_id"]')
     sleep 1   # let the pane's shell reach its prompt
+    autoresolve_settle_shell "$pane"   # clear shell prompts (e.g. oh-my-zsh update) before the command is typed
 
     ag args "$final"
     local target="$pane" out rc=0
@@ -81,6 +82,10 @@ print(json.dumps({"agent":a[1],"title":a[2],"cwd":a[3],"workspace":a[4],"pane":a
     local bre screen0; bre=$(ag blocked_re)
     if [[ -n "$bre" ]]; then
         sleep 1; screen0=$(_H pane read "$pane" --source visible --lines 40 2>/dev/null || true)
+        if printf '%s' "$screen0" | grep -qE "$bre"; then
+            # try the autoresolve module first; re-read if it dismissed something
+            autoresolve_tick "$pane" agent && { sleep 1; screen0=$(_H pane read "$pane" --source visible --lines 40 2>/dev/null || true); }
+        fi
         if printf '%s' "$screen0" | grep -qE "$bre"; then
             echo "$PROG: $AGENT is waiting on a startup dialog in $pane — the seed prompt was NOT sent:" >&2
             printf '%s\n' "$screen0" | grep -v '^[[:space:]]*$' | tail -15 >&2
