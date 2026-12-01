@@ -14,9 +14,13 @@
 BB_DB="${BB_DB:-$HOME/.bb/bb.db}"
 
 # bb CLI present and the server listening?  rc0 = usable.
+# NB: capture ss output and string-match instead of `ss | grep -q`, which
+# under `set -o pipefail` races — grep -q closes the pipe, ss gets SIGPIPE,
+# and the pipeline returns non-zero, flapping bb "unavailable" under load.
 _bb_cli_ok() {
     command -v bb >/dev/null 2>&1 || return 1
-    ss -tlnH 2>/dev/null | grep -q ':38886' || return 1
+    local socks; socks=$(ss -tlnH 2>/dev/null) || true
+    [[ "$socks" == *:38886* ]]
 }
 
 # $AGENT → bb provider id.  rc1 + stderr for an agent bb can't run.
