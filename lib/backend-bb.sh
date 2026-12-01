@@ -76,6 +76,24 @@ print(cur)
 PY
 }
 
+# An existing bb thread that already owns UUID, as "thread_id<TAB>project_id"
+# (prefer an archived one). Lets a round-trip move REUSE that thread — unarchive
+# it, and it resumes on its own — instead of injecting a duplicate (which bb
+# rejects with "provider session belongs to another thread", HTTP 409). Empty
+# when no bb thread owns the uuid yet (a genuine first-time adopt).
+_bb_owner_of_uuid() {   # UUID
+    python3 -I - "$BB_DB" "$1" <<'PY'
+import sqlite3,sys
+c=sqlite3.connect(f"file:{sys.argv[1]}?mode=ro",uri=True)
+rows=c.execute("""select distinct t.id,t.project_id,t.archived_at
+  from threads t join events e on e.thread_id=t.id
+  where e.provider_thread_id=? and t.deleted_at is null""",(sys.argv[2],)).fetchall()
+if not rows: raise SystemExit(0)
+rows.sort(key=lambda r:(0 if r[2] else 1))  # prefer an archived owner
+print("%s\t%s"%(rows[0][0],rows[0][1] or ""))
+PY
+}
+
 # TID -> the thread's current provider_thread_id (Claude session uuid).
 # Polls briefly for the identity event so a fresh spawn is movable right away.
 _bb_identity_of() {
@@ -96,11 +114,29 @@ bb_spawn() {   # ABS_PATH TITLE SHOW_URL PROMPT  (reads AGENT, OPT_resume, OPT_m
     local abs="$1" title="$2" show_url="$3" prompt="$4"
     _bb_cli_ok || die "bb server not reachable (:38886) — is bb-app running?"
     local prov; prov=$(bb_provider_of) || die "bb backend supports claude|codex only (got '$AGENT')"
+
+    # Round-trip adopt: if a bb thread already owns this Claude session (e.g. an
+    # archived shell from an earlier move OUT of bb), REUSE it — unarchive and it
+    # resumes on its own. No new thread, no identity injection, no 409 conflict.
+    if [[ -n "${OPT_resume:-}" ]]; then
+        local oinfo otid opid
+        oinfo=$(_bb_owner_of_uuid "$OPT_resume") || true
+        if [[ -n "$oinfo" ]]; then
+            IFS=$'\t' read -r otid opid <<< "$oinfo"
+            bb thread unarchive "$otid" >/dev/null 2>&1
+            _bb_reg_put "$title" "$abs" "$otid" "$opid" "$prov" "$OPT_resume"
+            [[ -n "$prompt" ]] && bb thread tell "$otid" "$prompt" --mode queue >/dev/null 2>&1
+            printf 'SESSION:  %s   (bb thread %s)  reused (unarchived)\n' "$title" "$otid"
+            (( show_url )) && bb_refresh "$otid"
+            return 0
+        fi
+    fi
+
     local pid; pid=$(_bb_find_or_create_project "$abs")
     [[ -n "$pid" ]] || die "bb: could not find or create a project for $abs"
     local -a extra=(); [[ -n "${OPT_model:-}" ]] && extra+=(--model "$OPT_model")
-    # adopt: bb thread spawn always runs its first prompt, so it runs on a
-    # throwaway fresh session; the user's real prompt is delivered to the
+    # first-time adopt: bb thread spawn always runs its first prompt, so it runs
+    # on a throwaway fresh session; the user's real prompt is delivered to the
     # adopted (resumed) session after the identity is repointed.
     local spawn_prompt="$prompt" deferred=""
     if [[ -n "${OPT_resume:-}" ]]; then spawn_prompt="(adopting an existing session — initializing)"; deferred="$prompt"; fi
