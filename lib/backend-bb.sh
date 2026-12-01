@@ -164,6 +164,7 @@ PY
 }
 bb_send() {   # ID TEXT FROM  (FROM unused: bb threads are single-agent)
     local id="$1" text="$2"
+    _bb_cli_ok || die "bb server not reachable (:38886) — is bb-app running?"
     bb thread tell "$id" "$text" --mode queue >/dev/null 2>&1 \
         || bb thread tell "$id" "$text" --mode queue
 }
