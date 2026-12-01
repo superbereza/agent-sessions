@@ -386,6 +386,9 @@ cmd_move() {
     local info; info=$(_move_info "$src" "$sid" "$query") || die "move: could not read details for '$query'"
     local uuid cwd title agent model effort permission
     IFS=$'\t' read -r uuid cwd title agent model effort permission <<< "$info"
+    # 'auto'/'none' are agent-sessions placeholders, not real model/effort ids — don't pass them on
+    [[ "$model"  == auto || "$model"  == none ]] && model=""
+    [[ "$effort" == auto || "$effort" == none ]] && effort=""
     [[ -n "$uuid" ]] || die "move: no conversation id known for '$query' — only sessions with a resumable uuid can move"
     [[ -n "$cwd"  ]] || die "move: no cwd recorded for '$query'"
     [[ -n "$agent" ]] || agent="$CFG_default_agent"
