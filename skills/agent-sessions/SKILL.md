@@ -10,7 +10,7 @@ Start a fresh agent session in any folder, talk to running ones, close them. Two
 | | options | default |
 |---|---|---|
 | **agent** — what runs | `claude`, `codex`, any CLI from `[agents.<name>]` in the settings | `default_agent` (claude) |
-| **backend** — where it lives | `herdr` (workspace + named agent), `tmux` (detached session) | `auto`: herdr if its server runs, else tmux |
+| **backend** — where it lives | `herdr` (workspace + named agent), `tmux` (detached session), `bb` (a getbb.app thread — opt-in) | `auto`: herdr if its server runs, else tmux |
 
 Claude sessions become a **Remote Control chat** on the user's device by themselves, so `spawn`
 prints a status, not a link (`--url` only when asked). Codex and other agents have no such chat —
@@ -26,6 +26,7 @@ the user reaches them through herdr (`herdr agent attach <name>`, herdr's web UI
 | `agent-sessions ls` | Running sessions, every backend, every agent |
 | `agent-sessions send [--raw] <session> <text…>` | Message a **live** session, with a from/reply header (`--raw` omits it) |
 | `agent-sessions kill <session>` / `kill --all` | Close; processes are made sure to be gone. `--all` on herdr touches only sessions agent-sessions spawned |
+| `agent-sessions move <session> --to bb\|herdr\|tmux` | Re-adopt the session on another backend (stops it on the source, resumes it on the target; never destructive) |
 | `agent-sessions self-close` | From **inside** a session: deregister from claude-keep, close itself |
 | `agent-sessions refresh <session>` | Claude: re-issue `/remote-control` for a fresh URL (**same** chat) |
 | `agent-sessions reconnect <session>` / `reconnect --all` | Claude: release the stale RC chat + relaunch → a **fresh, correctly-named** chat under the **current** claude.ai account. Use after an account/org switch, or when a session's RC chat kept a wrong/auto name |
@@ -43,7 +44,7 @@ the user reaches them through herdr (`herdr agent attach <name>`, herdr's web UI
 | `--resume, -r <id>` | Resume a conversation (Claude: session uuid; Codex: session id from `codex resume`) |
 | `--model, -m` / `--effort, -e` / `--permission-mode` | Override the agent's settings for this session |
 | `--url, -u` | Claude: also print the claude.ai/code link |
-| `--backend tmux\|herdr` | (any command) override the backend |
+| `--backend tmux\|herdr\|bb` | (any command) override the backend |
 | `--agent <name>` on `send` / `kill` / `refresh` | only consider sessions of that agent |
 
 `[name]` = session title (and Claude's chat title): `rc_prefix` + folder name by default; a name
@@ -173,6 +174,28 @@ against the last seen, stored at `config dir/account`) and runs `reconnect --all
   relaunch — `reconnect` answers **1** (never 2 — it discards). RC can take 30–60 s to re-attach on
   huge sessions and the "…is active" line gets flooded off-screen by artifact-monitor lines;
   attach is confirmed via the state-file bridge, not the pane text.
+
+## bb backend (getbb.app)
+
+Opt-in (`--backend bb`, or `backend = "bb"` in settings): a session is a **bb thread** in bb's
+own server + web UI, **not** a Remote Control phone-chat. bb must be running (tailnet UI on
+`:3443`). `spawn` finds-or-creates a bb project for the cwd, then starts the thread;
+`send` / `ls` / `kill` drive it through the `bb` CLI. `refresh` prints the bb UI URL (no RC);
+`self-close` / `whoami` are unsupported (a bb thread is not a PTY this process runs in); `heal`
+and `reconnect` skip bb entries — bb persists and resumes its own threads.
+
+**Adopt** an existing Claude session into bb:
+`agent-sessions spawn <cwd> <title> --backend bb --resume <uuid>` — bb drives the real session
+(`claude --resume <uuid>` in place). The cwd must match the session's. Its prior scrollback is not
+mirrored into bb's UI, but the agent keeps full context.
+
+## Moving a session — `move`
+
+`agent-sessions move <session> --to bb|herdr|tmux` re-adopts a session on another backend. A
+session's identity is its Claude `.jsonl` (uuid + cwd), so all three backends are just drivers
+(`claude --resume <uuid>`); move **stops it on the source, then resumes it on the target**.
+**Never destructive** — if the target fails to start, the printed `recover:` line re-adopts it.
+Invariant: one uuid is driven by one backend at a time (move stops the source first).
 
 ## Reporting back
 

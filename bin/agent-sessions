@@ -168,6 +168,7 @@ Usage:
   $PROG ls                               Running sessions (every available backend, every agent)
   $PROG send [--raw] <session> <text…>   Message a LIVE session (adds a "from … — to reply" header)
   $PROG kill <session> | --all           Close a session (its processes included)
+  $PROG move <session> --to bb|herdr|tmux  Re-adopt the session on another backend (non-destructive)
   $PROG self-close                       From INSIDE a session: deregister from claude-keep, close itself
   $PROG refresh <session>                Claude: re-issue /remote-control for a fresh URL (same chat)
   $PROG reconnect <session> | --all      Claude: release the stale RC chat + relaunch → FRESH named
@@ -185,7 +186,7 @@ Spawn flags:
   --resume, -r ID         Resume a conversation (claude: session uuid, codex: session id)
   --model, -m M  --effort, -e E  --permission-mode PM     override [agents.<name>] for this session
   --url, -u               Claude: also print the claude.ai/code URL
-Global:  --backend tmux|herdr|auto
+Global:  --backend tmux|herdr|bb|auto
          --agent NAME on send/kill/refresh: only look at sessions of that agent
          (e.g. a workspace holding both a claude and a codex pane)
 
