@@ -302,6 +302,70 @@ cmd_refresh() {
     "${R_BACKEND}_refresh" "$R_ID"
 }
 
+# SRC SID QUERY -> "uuid\tcwd\ttitle\tagent"  (the facts `move` needs to re-adopt)
+_move_info() {
+    local src="$1" sid="$2" q="$3"
+    if [[ "$src" == bb ]]; then
+        python3 -I - "$REGISTRY" "$sid" <<'PY'
+import json,os,sys
+reg=json.load(open(sys.argv[1])) if os.path.exists(sys.argv[1]) else {}
+sid=sys.argv[2]
+for k,v in reg.items():
+    if v.get("backend")=="bb" and v.get("thread_id")==sid:
+        print("\t".join([v.get("uuid",""),v.get("cwd",""),v.get("title",""),v.get("agent","")])); sys.exit(0)
+sys.exit(1)
+PY
+    else
+        local recon; recon=$(_hh recon-of "$q" 2>/dev/null) || return 1   # pane name agent uuid status title
+        local u a t cwd
+        u=$(printf '%s' "$recon" | cut -f4); a=$(printf '%s' "$recon" | cut -f3); t=$(printf '%s' "$recon" | cut -f6)
+        cwd=$(python3 -I - "$REGISTRY" "$q" "$sid" <<'PY'
+import json,os,sys
+reg=json.load(open(sys.argv[1])) if os.path.exists(sys.argv[1]) else {}
+q,sid=sys.argv[2],sys.argv[3]
+for k,v in reg.items():
+    if q in (k,v.get("pane"),v.get("title")) or v.get("pane")==sid:
+        print(v.get("cwd","")); break
+PY
+)
+        printf '%s\t%s\t%s\t%s\n' "$u" "$cwd" "$t" "$a"
+    fi
+}
+
+# move a session between backends: the session's identity is its Claude uuid
+# (its .jsonl), so we stop it on the source and re-adopt it on the target.
+cmd_move() {
+    local query="" target=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --to) target="${2:-}"; shift ;;
+            -*)   die "move: unknown flag '$1'" ;;
+            *)    if [[ -z "$query" ]]; then query="$1"; else die "move: unexpected argument '$1'"; fi ;;
+        esac
+        shift
+    done
+    [[ -n "$query" && -n "$target" ]] || { echo "usage: $PROG move <session> --to bb|herdr|tmux" >&2; exit 2; }
+    case "$target" in bb|herdr|tmux) ;; *) die "move: --to must be bb, herdr or tmux (got '$target')" ;; esac
+    backend_available "$target" || die "move: target backend '$target' is not available"
+    resolve_any "$query" || { echo "move: no session '$query'" >&2; exit 1; }
+    local src="$R_BACKEND" sid="$R_ID"
+    [[ "$src" == "$target" ]] && die "move: '$query' is already on $target"
+    local info; info=$(_move_info "$src" "$sid" "$query") || die "move: could not read details for '$query'"
+    local uuid cwd title agent
+    IFS=$'\t' read -r uuid cwd title agent <<< "$info"
+    [[ -n "$uuid" ]] || die "move: no conversation id known for '$query' — only sessions with a resumable uuid can move"
+    [[ -n "$cwd"  ]] || die "move: no cwd recorded for '$query'"
+    [[ -n "$agent" ]] || agent="$CFG_default_agent"
+    echo "move: $query  ($src -> $target)   uuid=$uuid  cwd=$cwd"
+    "${src}_kill" "$sid"
+    sleep 3   # let the source release the --resume lock before the target adopts
+    # the session's transcript (.jsonl) is untouched — if the adopt below fails,
+    # re-adopt it with the command on the next line (move is never destructive):
+    echo "  recover: $PROG spawn '$cwd' '$title' --backend $target --agent $agent --resume $uuid"
+    OPT_backend="$target"; OPT_resume="$uuid"; OPT_agent="$agent"
+    cmd_spawn "$cwd" "$title"
+}
+
 cmd_self_close() {
     local cb; cb=$(current_backend)
     [[ "$cb" == none ]] && die "self-close: not inside a tmux or herdr session"
@@ -358,6 +422,7 @@ case "${1:-}" in
     kill)       shift; cmd_kill "$@" ;;
     spawn)      shift; cmd_spawn "$@" ;;
     refresh)    shift; cmd_refresh "$@" ;;
+    move)       shift; cmd_move "$@" ;;
     send)       shift; cmd_send "$@" ;;
     self-close) cmd_self_close ;;
     heal)       shift; cmd_heal "$@" ;;

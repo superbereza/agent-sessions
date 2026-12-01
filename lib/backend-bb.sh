@@ -72,6 +72,21 @@ print(cur)
 PY
 }
 
+# TID -> the thread's current provider_thread_id (Claude session uuid).
+# Polls briefly for the identity event so a fresh spawn is movable right away.
+_bb_identity_of() {
+    python3 -I - "$BB_DB" "$1" <<'PY'
+import sqlite3,sys,time
+db,tid=sys.argv[1],sys.argv[2]
+for _ in range(12):
+    c=sqlite3.connect(db)
+    r=c.execute("select provider_thread_id from events where thread_id=? and type='thread/identity' order by sequence desc limit 1",(tid,)).fetchone()
+    c.close()
+    if r and r[0]: print(r[0]); break
+    time.sleep(0.5)
+PY
+}
+
 # --- contract -------------------------------------------------------------
 _bb_todo() { echo "bb backend: '${1:-this}' not yet implemented" >&2; return 1; }
 bb_spawn() {   # ABS_PATH TITLE SHOW_URL PROMPT  (reads AGENT, OPT_resume, OPT_model)
@@ -105,9 +120,12 @@ except Exception: print("")')
         _bb_repoint_identity "$tid" "$uuid" >/dev/null || die "bb adopt: failed to repoint $tid -> $uuid"
         bb thread stop "$tid" >/dev/null 2>&1   # release the warm runtime → next turn re-reads events (resumes uuid)
         [[ -n "$deferred" ]] && bb thread tell "$tid" "$deferred" --mode queue >/dev/null 2>&1
+    else
+        uuid=$(_bb_identity_of "$tid")   # capture bb's fresh session id so the session is movable
     fi
     _bb_reg_put "$title" "$abs" "$tid" "$pid" "$prov" "$uuid"
-    printf 'SESSION:  %s   (bb thread %s)%s\n' "$title" "$tid" "${uuid:+  adopted $uuid}"
+    local note=""; [[ -n "${OPT_resume:-}" ]] && note="  adopted $uuid"
+    printf 'SESSION:  %s   (bb thread %s)%s\n' "$title" "$tid" "$note"
     (( show_url )) && bb_refresh "$tid"
     return 0
 }
