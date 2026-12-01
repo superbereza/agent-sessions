@@ -26,6 +26,7 @@
 - **Same uuid, two backends** — `move` must stop/archive the source before adopting on the target. (Task 7.)
 - **Duplicate project for one cwd** — find-or-create must reuse an existing project whose path == cwd, not make a second. (Task 2.)
 - **Unsupported agent on bb** (`--agent goose --backend bb`) → clear "bb supports claude|codex only". (Task 2 via `bb_provider_of`.)
+- **Registry coexistence** — bb entries share `herdr-sessions.json`; `heal`/`reconnect`/`heal-plan` (herdr/RC-only, iterate `pane`/`workspace`) must **skip `backend=="bb"`** entries, and treat an **absent** `backend` as `herdr` (back-compat for the 23 existing entries). (Task 2.)
 
 ---
 
@@ -48,16 +49,18 @@
 
 **Files:**
 - Modify: `lib/backend-bb.sh`
+- Modify: `lib/herdr_helper.py` (make `heal-plan` + the `recon-of`/reconnect iterations skip `backend=="bb"`; absent `backend` ⇒ herdr)
 
 **Interfaces:**
-- Consumes: `bb_provider_of` (Task 1); registry via `python3 lib/herdr_helper.py` or inline `reg_load/reg_save`.
+- Consumes: `bb_provider_of` (Task 1); registry via `python3 lib/herdr_helper.py reg-put/reg-get/reg-del` (same helper the herdr backend uses).
 - Produces: `_bb_find_or_create_project ABS_PATH` → echoes `proj_…` (reuses one whose `path==ABS_PATH` from `bb project list --json`, else `bb project create --name <basename> --root ABS_PATH --json`). `bb_spawn ABS_PATH TITLE SHOW_URL PROMPT` → spawns a bb thread, records `{backend:"bb", agent, title, cwd, thread_id, project_id, provider, uuid:""}` in the registry; on `SHOW_URL` prints the tailnet thread link.
 
 - [ ] **Step 1 — Smoke (fails):** `agent-sessions spawn <scratch-repo> bbsmoke --backend bb --agent claude --prompt 'Reply READY, no tools'` then assert `bb thread list --json` contains a thread titled `bbsmoke`. Expected now: FAIL (stub).
 - [ ] **Step 2 — Implement** `_bb_find_or_create_project` (match path in `bb project list --json`; else create) and the non-adopt `bb_spawn`: resolve provider via `bb_provider_of $AGENT` (hard-error on unsupported); `bb thread spawn --project <pid> --environment ABS_PATH --provider <prov> --title TITLE --prompt PROMPT [--model "$OPT_model"] --permission-mode auto --json`; parse `id`; write the registry entry.
 - [ ] **Step 3 — Guard:** if `_bb_cli_ok` fails, `die "bb server not reachable (:38886)"` before any bb call.
-- [ ] **Step 4 — Verify:** the smoke assertion passes; a second spawn in the **same** cwd reuses the same `proj_…` (assert project count didn't grow). Expected: PASS.
-- [ ] **Step 5 — Commit** `feat(bb): bb_spawn with find-or-create project + registry`.
+- [ ] **Step 4 — Registry coexistence:** in `lib/herdr_helper.py`, guard the `heal-plan` and `recon-of`/reconnect iterations to `continue` on entries with `ent.get("backend") == "bb"` (absent ⇒ herdr). Smoke: with a bb entry present, `agent-sessions heal --dry-run` lists only herdr sessions and does not mention the bb one; it must not error.
+- [ ] **Step 5 — Verify:** the spawn smoke passes; a second spawn in the **same** cwd reuses the same `proj_…` (assert project count didn't grow); `heal --dry-run` clean. Expected: PASS.
+- [ ] **Step 6 — Commit** `feat(bb): bb_spawn + find-or-create project + registry (heal skips bb)`.
 
 ### Task 3: `bb_send` / `bb_ls` / `bb_resolve`
 
