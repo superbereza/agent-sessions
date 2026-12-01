@@ -61,11 +61,15 @@ New `lib/backend-bb.sh` implementing the backend contract
      --prompt PROMPT [--model …] --permission-mode auto --json` → `thr_…`.
   4. **adopt** (resume uuid set): `bb thread wait <thr> --status idle` → `_bb_repoint_identity
      <thr> <uuid>`: a **live edit of the idle thread's `events`** (`provider_thread_id` col +
-     `replace(data,oldX,uuid)`) — **no restart, no `bb thread stop`**. **Confirmed empirically
-     (2026-12-01):** bb re-derives the thread's providerThreadId from `events` at the start of
-     each turn, so the very next turn resumes the new uuid; other threads are untouched. Edit
-     only between turns (the thread must be idle — adopt guarantees it via `wait --status
-     idle`). Builder: confirm the `tell`-path matches the verified `retry`-path.
+     `replace(data,oldX,uuid)`), then a **per-thread `bb thread stop <thr>`** to release that
+     thread's warm runtime. bb re-derives the providerThreadId from `events` at the start of
+     the next turn, so a freshly-spawned thread (whose runtime is still warm from its first
+     turn) needs the `stop` for the edit to take; **no GLOBAL restart** — other threads are
+     untouched. **Confirmed empirically (2026-12-01):** without the per-thread stop the warm
+     runtime kept the old session and bb started a *third* fresh uuid; with it, the next turn
+     ran `claude --resume <uuid>` and appended to the real transcript in place (no fork). The
+     adopt flow therefore spawns with a throwaway initial prompt, repoints, stops, then
+     delivers the user's real prompt to the resumed session.
   5. SHOW_URL → print the bb thread link (`:3443` + `bb thread open`), not an RC url.
 - **`bb_ls`** → `bb thread list --json`, filtered to **our** threads by registry `thread_id`
   (not a title heuristic); print title · id · status.

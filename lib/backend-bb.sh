@@ -53,6 +53,25 @@ except Exception: print("")')
     [[ -n "$pid" ]] && printf '%s\n' "$pid"
 }
 
+# Repoint an idle bb thread's identity to an existing Claude uuid by a LIVE
+# edit of bb.db `events` (provider_thread_id col + data.providerThreadId).
+# bb re-derives the id at the next turn — no restart. Echoes the old uuid.
+_bb_repoint_identity() {   # THREAD_ID NEW_UUID
+    python3 -I - "$BB_DB" "$1" "$2" <<'PY'
+import sqlite3,sys
+db,tid,new=sys.argv[1],sys.argv[2],sys.argv[3]
+c=sqlite3.connect(db,timeout=5); c.execute("pragma busy_timeout=5000")
+row=c.execute("select provider_thread_id from events where thread_id=? and type='thread/identity' order by sequence desc limit 1",(tid,)).fetchone()
+cur=row[0] if row else None
+if not cur: sys.stderr.write("no identity event\n"); sys.exit(1)
+c.execute("update events set provider_thread_id=case when provider_thread_id=? then ? else provider_thread_id end, data=replace(data,?,?) where thread_id=?",(cur,new,cur,new,tid))
+c.commit()
+left=c.execute("select count(*) from events where thread_id=? and provider_thread_id=?",(tid,cur)).fetchone()[0]
+if left: sys.stderr.write("repoint incomplete\n"); sys.exit(1)
+print(cur)
+PY
+}
+
 # --- contract -------------------------------------------------------------
 _bb_todo() { echo "bb backend: '${1:-this}' not yet implemented" >&2; return 1; }
 bb_spawn() {   # ABS_PATH TITLE SHOW_URL PROMPT  (reads AGENT, OPT_resume, OPT_model)
@@ -62,16 +81,33 @@ bb_spawn() {   # ABS_PATH TITLE SHOW_URL PROMPT  (reads AGENT, OPT_resume, OPT_m
     local pid; pid=$(_bb_find_or_create_project "$abs")
     [[ -n "$pid" ]] || die "bb: could not find or create a project for $abs"
     local -a extra=(); [[ -n "${OPT_model:-}" ]] && extra+=(--model "$OPT_model")
+    # adopt: bb thread spawn always runs its first prompt, so it runs on a
+    # throwaway fresh session; the user's real prompt is delivered to the
+    # adopted (resumed) session after the identity is repointed.
+    local spawn_prompt="$prompt" deferred=""
+    if [[ -n "${OPT_resume:-}" ]]; then spawn_prompt="(adopting an existing session — initializing)"; deferred="$prompt"; fi
     local out tid
     out=$(bb thread spawn --project "$pid" --environment "$abs" --provider "$prov" \
-            --title "$title" --prompt "$prompt" --permission-mode auto "${extra[@]}" --json 2>&1) \
+            --title "$title" --prompt "$spawn_prompt" --permission-mode auto "${extra[@]}" --json 2>&1) \
         || die "bb thread spawn failed: $out"
     tid=$(printf '%s' "$out" | python3 -I -c 'import json,sys
 try: print(json.load(sys.stdin).get("id",""))
 except Exception: print("")')
     [[ -n "$tid" ]] || die "bb: no thread id from spawn — $out"
-    _bb_reg_put "$title" "$abs" "$tid" "$pid" "$prov" ""
-    printf 'SESSION:  %s   (bb thread %s)\n' "$title" "$tid"
+    local uuid=""
+    if [[ -n "${OPT_resume:-}" ]]; then
+        uuid="$OPT_resume"
+        bb thread wait "$tid" --status idle >/dev/null 2>&1
+        local enc jf
+        enc=$(printf '%s' "$abs" | sed 's#[/.]#-#g')
+        jf="$HOME/.claude/projects/$enc/$uuid.jsonl"
+        [[ -f "$jf" ]] || echo "adopt: no transcript for $uuid under $abs — bb will start it fresh" >&2
+        _bb_repoint_identity "$tid" "$uuid" >/dev/null || die "bb adopt: failed to repoint $tid -> $uuid"
+        bb thread stop "$tid" >/dev/null 2>&1   # release the warm runtime → next turn re-reads events (resumes uuid)
+        [[ -n "$deferred" ]] && bb thread tell "$tid" "$deferred" --mode queue >/dev/null 2>&1
+    fi
+    _bb_reg_put "$title" "$abs" "$tid" "$pid" "$prov" "$uuid"
+    printf 'SESSION:  %s   (bb thread %s)%s\n' "$title" "$tid" "${uuid:+  adopted $uuid}"
     (( show_url )) && bb_refresh "$tid"
     return 0
 }
