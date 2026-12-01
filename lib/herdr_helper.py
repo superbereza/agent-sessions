@@ -243,10 +243,12 @@ def main():
         # (our adopted sessions' registry key != the live derived RC name).
         t = args[0]; reg = reg_load()
         ent = key = pane = None
-        if t in reg:
+        if t in reg and reg[t].get("backend") != "bb":
             key, ent, pane = t, reg[t], reg[t].get("pane")
         else:
             for k, v in reg.items():
+                if v.get("backend") == "bb":
+                    continue  # reconnect is Remote-Control only; bb has no RC chat
                 if t in (k, v.get("pane"), v.get("title")):
                     key, ent, pane = k, v, v.get("pane"); break
         la = None
@@ -290,6 +292,8 @@ def main():
         live = {a.get("name"): a for a in agents()}
         reg, pl = reg_load(), None
         for name, ent in reg.items():
+            if ent.get("backend") == "bb":
+                continue  # bb threads persist in bb's own server; heal is herdr-only
             a = live.get(name)
             if a:
                 argv = fg_argv(a.get("pane_id", ""))

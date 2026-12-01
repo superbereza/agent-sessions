@@ -32,7 +32,7 @@ cmd_version() {
 # ---------------------------------------------------------------------------
 CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/agent-sessions"
 CONFIG_FILE="${AGENT_SESSIONS_CONFIG:-$CFG_DIR/config.toml}"
-REGISTRY="$CFG_DIR/herdr-sessions.json"
+REGISTRY="${AS_REGISTRY:-$CFG_DIR/herdr-sessions.json}"
 CONFIG_KEYS=(backend default_agent rc_prefix message_header herdr_bin)
 
 load_config() {

@@ -28,9 +28,53 @@ bb_provider_of() {
     esac
 }
 
-# --- contract (stubs; filled in by later tasks) ---------------------------
+# --- registry (shared herdr-sessions.json; bb entries carry backend:"bb") --
+_bb_hh() { AS_REGISTRY="$REGISTRY" python3 "$SCRIPT_ROOT/lib/herdr_helper.py" "$@"; }
+_bb_reg_put() {   # TITLE CWD THREAD_ID PROJECT_ID PROVIDER UUID
+    _bb_hh reg-put "$1" "$(python3 -I -c 'import json,sys
+a=sys.argv
+print(json.dumps({"agent":a[1],"backend":"bb","title":a[2],"cwd":a[3],
+  "thread_id":a[4],"project_id":a[5],"provider":a[6],"uuid":a[7]}, ensure_ascii=False))' \
+      "$AGENT" "$1" "$2" "$3" "$4" "$5" "$6")"
+}
+
+# ABS_PATH -> existing project id whose path matches, else create one.
+_bb_find_or_create_project() {
+    local path="$1" pid
+    pid=$(bb project list --json 2>/dev/null | python3 -I -c 'import json,sys
+want=sys.argv[1]
+try: d=json.load(sys.stdin)
+except Exception: d=[]
+items=d if isinstance(d,list) else d.get("projects",d.get("items",[]))
+print(next((p.get("id") for p in items if p.get("path")==want),""))' "$path")
+    [[ -z "$pid" ]] && pid=$(bb project create --name "$(basename "$path")" --root "$path" --json 2>/dev/null | python3 -I -c 'import json,sys
+try: print(json.load(sys.stdin).get("id",""))
+except Exception: print("")')
+    [[ -n "$pid" ]] && printf '%s\n' "$pid"
+}
+
+# --- contract -------------------------------------------------------------
 _bb_todo() { echo "bb backend: '${1:-this}' not yet implemented" >&2; return 1; }
-bb_spawn()      { _bb_todo spawn; }
+bb_spawn() {   # ABS_PATH TITLE SHOW_URL PROMPT  (reads AGENT, OPT_resume, OPT_model)
+    local abs="$1" title="$2" show_url="$3" prompt="$4"
+    _bb_cli_ok || die "bb server not reachable (:38886) — is bb-app running?"
+    local prov; prov=$(bb_provider_of) || die "bb backend supports claude|codex only (got '$AGENT')"
+    local pid; pid=$(_bb_find_or_create_project "$abs")
+    [[ -n "$pid" ]] || die "bb: could not find or create a project for $abs"
+    local -a extra=(); [[ -n "${OPT_model:-}" ]] && extra+=(--model "$OPT_model")
+    local out tid
+    out=$(bb thread spawn --project "$pid" --environment "$abs" --provider "$prov" \
+            --title "$title" --prompt "$prompt" --permission-mode auto "${extra[@]}" --json 2>&1) \
+        || die "bb thread spawn failed: $out"
+    tid=$(printf '%s' "$out" | python3 -I -c 'import json,sys
+try: print(json.load(sys.stdin).get("id",""))
+except Exception: print("")')
+    [[ -n "$tid" ]] || die "bb: no thread id from spawn — $out"
+    _bb_reg_put "$title" "$abs" "$tid" "$pid" "$prov" ""
+    printf 'SESSION:  %s   (bb thread %s)\n' "$title" "$tid"
+    (( show_url )) && bb_refresh "$tid"
+    return 0
+}
 bb_ls()         { _bb_todo ls; }
 bb_resolve()    { _bb_todo resolve; }
 bb_send()       { _bb_todo send; }
