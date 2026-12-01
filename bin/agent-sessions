@@ -168,7 +168,8 @@ Usage:
   $PROG ls                               Running sessions (every available backend, every agent)
   $PROG send [--raw] <session> <text…>   Message a LIVE session (adds a "from … — to reply" header)
   $PROG kill <session> | --all           Close a session (its processes included)
-  $PROG move <session> --to bb|herdr|tmux  Re-adopt the session on another backend (non-destructive)
+  $PROG move <session> --to bb|herdr|tmux  Re-adopt on another backend (carries model params; non-destructive)
+  $PROG move --self --to bb|herdr|tmux [name]  Move the CURRENT session (detached mover, runs off-pane)
   $PROG self-close                       From INSIDE a session: deregister from claude-keep, close itself
   $PROG refresh <session>                Claude: re-issue /remote-control for a fresh URL (same chat)
   $PROG reconnect <session> | --all      Claude: release the stale RC chat + relaunch → FRESH named
@@ -322,69 +323,116 @@ if dead:
 PY
 }
 
-# SRC SID QUERY -> "uuid\tcwd\ttitle\tagent"  (the facts `move` needs to re-adopt)
+# SRC SID QUERY -> "uuid\tcwd\ttitle\tagent\tmodel\teffort\tpermission"
+# (everything `move` needs to re-adopt, INCLUDING the model params so they carry)
 _move_info() {
     local src="$1" sid="$2" q="$3"
     if [[ "$src" == bb ]]; then
-        python3 -I - "$REGISTRY" "$sid" <<'PY'
-import json,os,sys
+        python3 -I - "$REGISTRY" "$sid" "$BB_DB" <<'PY'
+import json,os,sqlite3,sys
 reg=json.load(open(sys.argv[1])) if os.path.exists(sys.argv[1]) else {}
-sid=sys.argv[2]
-for k,v in reg.items():
-    if v.get("backend")=="bb" and v.get("thread_id")==sid:
-        print("\t".join([v.get("uuid",""),v.get("cwd",""),v.get("title",""),v.get("agent","")])); sys.exit(0)
-sys.exit(1)
+sid=sys.argv[2]; bbdb=sys.argv[3]
+ent=next((v for k,v in reg.items() if v.get("backend")=="bb" and v.get("thread_id")==sid),None)
+if ent is None: sys.exit(1)
+model=effort=""
+try:
+    c=sqlite3.connect(f"file:{bbdb}?mode=ro",uri=True)
+    r=c.execute("select model_override,reasoning_level_override from threads where id=?",(sid,)).fetchone()
+    if r: model=r[0] or ""; effort=r[1] or ""
+except Exception: pass
+print("\t".join([ent.get("uuid",""),ent.get("cwd",""),ent.get("title",""),ent.get("agent",""),model,effort,""]))
 PY
     else
         local recon; recon=$(_hh recon-of "$q" 2>/dev/null) || return 1   # pane name agent uuid status title
-        local u a t cwd
+        local u a t
         u=$(printf '%s' "$recon" | cut -f4); a=$(printf '%s' "$recon" | cut -f3); t=$(printf '%s' "$recon" | cut -f6)
-        cwd=$(python3 -I - "$REGISTRY" "$q" "$sid" <<'PY'
+        python3 -I - "$REGISTRY" "$q" "$sid" "$u" "$t" "$a" <<'PY'
 import json,os,sys
 reg=json.load(open(sys.argv[1])) if os.path.exists(sys.argv[1]) else {}
-q,sid=sys.argv[2],sys.argv[3]
-for k,v in reg.items():
-    if q in (k,v.get("pane"),v.get("title")) or v.get("pane")==sid:
-        print(v.get("cwd","")); break
+q,sid,u,t,a=sys.argv[2],sys.argv[3],sys.argv[4],sys.argv[5],sys.argv[6]
+ent=next((v for k,v in reg.items() if q in (k,v.get("pane"),v.get("title")) or v.get("pane")==sid),{})
+p=ent.get("params",{}) or {}
+print("\t".join([u,ent.get("cwd",""),t,a,p.get("model","") or "",p.get("effort","") or "",p.get("permission_mode","") or ""]))
 PY
-)
-        printf '%s\t%s\t%s\t%s\n' "$u" "$cwd" "$t" "$a"
     fi
 }
 
 # move a session between backends: the session's identity is its Claude uuid
 # (its .jsonl), so we stop it on the source and re-adopt it on the target.
 cmd_move() {
-    local query="" target=""
+    local query="" target="" self=0
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --to) target="${2:-}"; shift ;;
+            --self) self=1 ;;
             -*)   die "move: unknown flag '$1'" ;;
             *)    if [[ -z "$query" ]]; then query="$1"; else die "move: unexpected argument '$1'"; fi ;;
         esac
         shift
     done
-    [[ -n "$query" && -n "$target" ]] || { echo "usage: $PROG move <session> --to bb|herdr|tmux" >&2; exit 2; }
+    [[ -n "$target" ]] || { echo "usage: $PROG move <session> --to bb|herdr|tmux   |   $PROG move --self --to <backend>" >&2; exit 2; }
     case "$target" in bb|herdr|tmux) ;; *) die "move: --to must be bb, herdr or tmux (got '$target')" ;; esac
     backend_available "$target" || die "move: target backend '$target' is not available"
+    (( self )) && { cmd_move_self "$target" "$query"; return $?; }
+
+    [[ -n "$query" ]] || { echo "usage: $PROG move <session> --to <backend>" >&2; exit 2; }
     resolve_any "$query" || { echo "move: no session '$query'" >&2; exit 1; }
     local src="$R_BACKEND" sid="$R_ID"
     [[ "$src" == "$target" ]] && die "move: '$query' is already on $target"
     local info; info=$(_move_info "$src" "$sid" "$query") || die "move: could not read details for '$query'"
-    local uuid cwd title agent
-    IFS=$'\t' read -r uuid cwd title agent <<< "$info"
+    local uuid cwd title agent model effort permission
+    IFS=$'\t' read -r uuid cwd title agent model effort permission <<< "$info"
     [[ -n "$uuid" ]] || die "move: no conversation id known for '$query' — only sessions with a resumable uuid can move"
     [[ -n "$cwd"  ]] || die "move: no cwd recorded for '$query'"
     [[ -n "$agent" ]] || agent="$CFG_default_agent"
-    echo "move: $query  ($src -> $target)   uuid=$uuid  cwd=$cwd"
+    echo "move: $query  ($src -> $target)   uuid=$uuid  cwd=$cwd${model:+  model=$model}"
     "${src}_kill" "$sid"
     sleep 3   # let the source release the --resume lock before the target adopts
     # the session's transcript (.jsonl) is untouched — if the adopt below fails,
     # re-adopt it with the command on the next line (move is never destructive):
-    echo "  recover: $PROG spawn '$cwd' '$title' --backend $target --agent $agent --resume $uuid"
+    echo "  recover: $PROG spawn '$cwd' '$title' --backend $target --agent $agent --resume $uuid${model:+ --model $model}"
     OPT_backend="$target"; OPT_resume="$uuid"; OPT_agent="$agent"
+    OPT_model="$model"; OPT_effort="$effort"; OPT_permission_mode="$permission"   # carry the source's model params
     cmd_spawn "$cwd" "$title"
     _move_dedupe "$uuid" "$target"   # adopt succeeded (else cmd_spawn died) → clean the source entry
+}
+
+# Move the CURRENT session to TARGET. Closing our own pane kills us, so this
+# writes a DETACHED mover (setsid) that outlives this process and finishes the
+# adopt — "run it NOT from the pane". The caller (the session) triggers it.
+cmd_move_self() {
+    local target="$1" want_title="${2:-}"
+    local pane="${HERDR_PANE_ID:-}"
+    [[ -n "$pane" ]] || die "move --self: not inside a herdr session (HERDR_PANE_ID unset) — run a normal move from another session"
+    local sinfo
+    sinfo=$(herdr agent list 2>/dev/null | python3 -I -c '
+import json,sys
+pane=sys.argv[1]
+d=json.load(sys.stdin)["result"]["agents"]
+a=next((x for x in d if x.get("pane_id")==pane),None)
+if not a: sys.exit(1)
+print("%s\t%s"%((a.get("agent_session") or {}).get("value",""),a.get("cwd","")))' "$pane") \
+        || die "move --self: couldn't read this session from herdr"
+    local suuid scwd; IFS=$'\t' read -r suuid scwd <<< "$sinfo"
+    [[ -n "$suuid" && -n "$scwd" ]] || die "move --self: couldn't determine this session's conversation id / cwd"
+    local stitle="${want_title:-${CFG_rc_prefix:-}$(basename "$scwd")}" ws="${pane%%:*}"
+    local mover log
+    mover=$(mktemp "${TMPDIR:-/tmp}/as-selfmove.XXXXXX.sh"); log="${mover%.sh}.log"
+    cat > "$mover" <<EOF
+#!/usr/bin/env bash
+set -uo pipefail
+echo "=== move --self dev session -> $target @ \$(date -Is) ==="
+HERDR=\$(command -v herdr || echo "\$HOME/.local/bin/herdr")
+"\$HERDR" pane close "$pane" 2>&1 || "\$HERDR" workspace close "$ws" 2>&1 || true
+sleep 7
+pgrep -f "resume $suuid" >/dev/null 2>&1 && { pkill -f "resume $suuid" 2>&1 || true; sleep 4; }
+"$0" spawn "$scwd" "$stitle" --backend "$target" --agent claude --resume "$suuid"
+echo "=== done (rc=\$?) @ \$(date -Is) — open the $target session '$stitle' ==="
+EOF
+    setsid nohup bash "$mover" >"$log" 2>&1 &
+    echo "move --self: launched a detached mover (pid $!) — THIS session will close and resume on $target."
+    echo "  log:     $log"
+    echo "  recover: $PROG spawn '$scwd' '$stitle' --backend $target --agent claude --resume $suuid"
 }
 
 cmd_self_close() {

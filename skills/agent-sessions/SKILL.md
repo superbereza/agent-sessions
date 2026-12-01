@@ -195,7 +195,15 @@ mirrored into bb's UI, but the agent keeps full context.
 session's identity is its Claude `.jsonl` (uuid + cwd), so all three backends are just drivers
 (`claude --resume <uuid>`); move **stops it on the source, then resumes it on the target**.
 **Never destructive** — if the target fails to start, the printed `recover:` line re-adopts it.
-Invariant: one uuid is driven by one backend at a time (move stops the source first).
+Invariant: one uuid is driven by one backend at a time (move stops the source first). The
+source's **model params** (model / effort / permission-mode) are carried to the target.
+
+**Self-move** — moving the session you are *inside*: closing your own herdr pane kills the mover
+mid-move, so use `agent-sessions move --self --to <backend> [name]`. It writes a **detached**
+mover (`setsid`, outlives this process), closes the pane, waits for the `--resume` lock, then
+adopts on the target — i.e. it runs **not from the pane**. This session ends and resumes on the
+target; the mover's log path and a `recover:` command are printed. (The caller triggers it;
+agent-sessions never self-kills the current session on its own.)
 
 ## Reporting back
 

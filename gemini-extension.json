@@ -1,6 +1,6 @@
 {
   "name": "agent-sessions",
   "description": "Spawn, message and close coding-agent sessions — Claude Code, Codex or any CLI agent — in herdr or tmux, from one settings file; plus a tmux→herdr migration skill — skill + CLI.",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "contextFileName": "AGENTS.md"
 }
