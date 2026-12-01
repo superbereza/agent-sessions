@@ -303,6 +303,25 @@ cmd_refresh() {
     "${R_BACKEND}_refresh" "$R_ID"
 }
 
+# After a move, the session lives on TARGET; drop any stale registry entry
+# with the same uuid on another backend (the source's key may not match what
+# <src>_kill deregistered — e.g. a live herdr agent with an empty name).
+_move_dedupe() {   # UUID TARGET-BACKEND
+    python3 -I - "$REGISTRY" "$1" "$2" <<'PY'
+import json,os,sys,tempfile
+rp,uuid,target=sys.argv[1],sys.argv[2],sys.argv[3]
+if not uuid: sys.exit(0)
+reg=json.load(open(rp)) if os.path.exists(rp) else {}
+dead=[k for k,v in reg.items() if v.get("uuid")==uuid and v.get("backend")!=target]
+if dead:
+    for k in dead: reg.pop(k,None)
+    fd,tmp=tempfile.mkstemp(dir=os.path.dirname(rp) or ".")
+    with os.fdopen(fd,"w") as f: json.dump(reg,f,ensure_ascii=False,indent=2)
+    os.replace(tmp,rp)
+    sys.stderr.write("move: dropped stale registry entr%s: %s\n"%("y" if len(dead)==1 else "ies",", ".join(dead)))
+PY
+}
+
 # SRC SID QUERY -> "uuid\tcwd\ttitle\tagent"  (the facts `move` needs to re-adopt)
 _move_info() {
     local src="$1" sid="$2" q="$3"
@@ -365,6 +384,7 @@ cmd_move() {
     echo "  recover: $PROG spawn '$cwd' '$title' --backend $target --agent $agent --resume $uuid"
     OPT_backend="$target"; OPT_resume="$uuid"; OPT_agent="$agent"
     cmd_spawn "$cwd" "$title"
+    _move_dedupe "$uuid" "$target"   # adopt succeeded (else cmd_spawn died) → clean the source entry
 }
 
 cmd_self_close() {
