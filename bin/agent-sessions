@@ -360,20 +360,22 @@ PY
 # move a session between backends: the session's identity is its Claude uuid
 # (its .jsonl), so we stop it on the source and re-adopt it on the target.
 cmd_move() {
-    local query="" target="" self=0
+    local query="" target="" self=0 smodel="" seffort=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --to) target="${2:-}"; shift ;;
             --self) self=1 ;;
+            --model) smodel="${2:-}"; shift ;;
+            --effort) seffort="${2:-}"; shift ;;
             -*)   die "move: unknown flag '$1'" ;;
             *)    if [[ -z "$query" ]]; then query="$1"; else die "move: unexpected argument '$1'"; fi ;;
         esac
         shift
     done
-    [[ -n "$target" ]] || { echo "usage: $PROG move <session> --to bb|herdr|tmux   |   $PROG move --self --to <backend>" >&2; exit 2; }
+    [[ -n "$target" ]] || { echo "usage: $PROG move <session> --to bb|herdr|tmux   |   $PROG move --self --to <backend> [name] [--model M] [--effort E]" >&2; exit 2; }
     case "$target" in bb|herdr|tmux) ;; *) die "move: --to must be bb, herdr or tmux (got '$target')" ;; esac
     backend_available "$target" || die "move: target backend '$target' is not available"
-    (( self )) && { cmd_move_self "$target" "$query"; return $?; }
+    (( self )) && { cmd_move_self "$target" "$query" "$smodel" "$seffort"; return $?; }
 
     [[ -n "$query" ]] || { echo "usage: $PROG move <session> --to <backend>" >&2; exit 2; }
     resolve_any "$query" || { echo "move: no session '$query'" >&2; exit 1; }
@@ -401,7 +403,7 @@ cmd_move() {
 # writes a DETACHED mover (setsid) that outlives this process and finishes the
 # adopt — "run it NOT from the pane". The caller (the session) triggers it.
 cmd_move_self() {
-    local target="$1" want_title="${2:-}"
+    local target="$1" want_title="${2:-}" smodel="${3:-}" seffort="${4:-}"
     local pane="${HERDR_PANE_ID:-}"
     [[ -n "$pane" ]] || die "move --self: not inside a herdr session (HERDR_PANE_ID unset) — run a normal move from another session"
     local sinfo
@@ -416,6 +418,7 @@ print("%s\t%s"%((a.get("agent_session") or {}).get("value",""),a.get("cwd","")))
     local suuid scwd; IFS=$'\t' read -r suuid scwd <<< "$sinfo"
     [[ -n "$suuid" && -n "$scwd" ]] || die "move --self: couldn't determine this session's conversation id / cwd"
     local stitle="${want_title:-${CFG_rc_prefix:-}$(basename "$scwd")}" ws="${pane%%:*}"
+    local madd=""; [[ -n "$smodel" ]] && madd+=" --model $smodel"; [[ -n "$seffort" ]] && madd+=" --effort $seffort"
     local mover log
     mover=$(mktemp "${TMPDIR:-/tmp}/as-selfmove.XXXXXX.sh"); log="${mover%.sh}.log"
     cat > "$mover" <<EOF
@@ -426,7 +429,7 @@ HERDR=\$(command -v herdr || echo "\$HOME/.local/bin/herdr")
 "\$HERDR" pane close "$pane" 2>&1 || "\$HERDR" workspace close "$ws" 2>&1 || true
 sleep 7
 pgrep -f "resume $suuid" >/dev/null 2>&1 && { pkill -f "resume $suuid" 2>&1 || true; sleep 4; }
-"$0" spawn "$scwd" "$stitle" --backend "$target" --agent claude --resume "$suuid"
+"$0" spawn "$scwd" "$stitle" --backend "$target" --agent claude --resume "$suuid"$madd
 echo "=== done (rc=\$?) @ \$(date -Is) — open the $target session '$stitle' ==="
 EOF
     setsid nohup bash "$mover" >"$log" 2>&1 &
