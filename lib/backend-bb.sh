@@ -75,9 +75,44 @@ except Exception: print("")')
     (( show_url )) && bb_refresh "$tid"
     return 0
 }
-bb_ls()         { _bb_todo ls; }
-bb_resolve()    { _bb_todo resolve; }
-bb_send()       { _bb_todo send; }
+bb_ls() {   # our bb threads (registry backend:bb) joined with live status
+    python3 -I - "$REGISTRY" <<'PY'
+import json,os,subprocess,sys
+reg=json.load(open(sys.argv[1])) if os.path.exists(sys.argv[1]) else {}
+ours=[(k,v) for k,v in reg.items() if v.get("backend")=="bb"]
+if not ours: sys.exit(0)
+st={}
+try:
+    out=subprocess.run(["bb","thread","list","--json"],capture_output=True,text=True,timeout=15).stdout
+    d=json.loads(out); items=d if isinstance(d,list) else d.get("threads",d.get("items",[]))
+    st={t.get("id"):t.get("status") for t in items}
+except Exception: pass
+for k,v in ours:
+    tid=v.get("thread_id","")
+    print(f"  {k}  [{v.get('agent','')}]  {st.get(tid,'?')}  {tid}")
+PY
+}
+bb_resolve() {   # QUERY -> thread_id ; rc1 none, rc2 ambiguous
+    python3 -I - "$REGISTRY" "$1" <<'PY'
+import json,os,sys
+reg=json.load(open(sys.argv[1])) if os.path.exists(sys.argv[1]) else {}
+q=sys.argv[2]; hits=[]
+for k,v in reg.items():
+    if v.get("backend")!="bb": continue
+    tid=v.get("thread_id","")
+    if q==tid or q==k or q==v.get("title","") or (q and q in k):
+        if tid: hits.append(tid)
+hits=list(dict.fromkeys(hits))
+if not hits: sys.exit(1)
+if len(hits)>1: sys.exit(2)
+print(hits[0])
+PY
+}
+bb_send() {   # ID TEXT FROM  (FROM unused: bb threads are single-agent)
+    local id="$1" text="$2"
+    bb thread tell "$id" "$text" --mode queue >/dev/null 2>&1 \
+        || bb thread tell "$id" "$text" --mode queue
+}
 bb_kill()       { _bb_todo kill; }
 bb_kill_all()   { _bb_todo kill_all; }
 bb_refresh()    { _bb_todo refresh; }
