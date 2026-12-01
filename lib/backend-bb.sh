@@ -167,10 +167,14 @@ bb_send() {   # ID TEXT FROM  (FROM unused: bb threads are single-agent)
     bb thread tell "$id" "$text" --mode queue >/dev/null 2>&1 \
         || bb thread tell "$id" "$text" --mode queue
 }
-bb_kill() {   # ID (thread_id) — soft: release runtime, archive, deregister
+bb_kill() {   # ID (thread_id) — soft: release runtime, archive, then deregister
     local id="$1"
+    # Deregister ONLY after bb actually archived the thread, so the registry
+    # never claims a session is gone while it still lingers in bb.
+    _bb_cli_ok || die "bb server not reachable (:38886) — can't close bb thread $id; retry when bb-app is up"
     bb thread stop "$id" >/dev/null 2>&1
-    bb thread archive "$id" >/dev/null 2>&1
+    bb thread archive "$id" >/dev/null 2>&1 \
+        || die "bb: failed to archive thread $id — left tracked (check: bb thread show $id)"
     _bb_hh reg-del "$id"
 }
 bb_kill_all() {
