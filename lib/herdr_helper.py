@@ -271,7 +271,7 @@ def main():
         d = reg_load(); d[args[0]] = json.loads(args[1]); reg_save(d)
     elif cmd == "reg-del":
         d = reg_load()
-        for k in [k for k, v in d.items() if args[0] in (k, v.get("pane"))]:
+        for k in [k for k, v in d.items() if args[0] in (k, v.get("pane"), v.get("thread_id"))]:
             d.pop(k)
         reg_save(d)
     elif cmd == "reg-patch":

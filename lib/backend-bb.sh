@@ -113,8 +113,23 @@ bb_send() {   # ID TEXT FROM  (FROM unused: bb threads are single-agent)
     bb thread tell "$id" "$text" --mode queue >/dev/null 2>&1 \
         || bb thread tell "$id" "$text" --mode queue
 }
-bb_kill()       { _bb_todo kill; }
-bb_kill_all()   { _bb_todo kill_all; }
+bb_kill() {   # ID (thread_id) — soft: release runtime, archive, deregister
+    local id="$1"
+    bb thread stop "$id" >/dev/null 2>&1
+    bb thread archive "$id" >/dev/null 2>&1
+    _bb_hh reg-del "$id"
+}
+bb_kill_all() {
+    local tids t
+    tids=$(python3 -I - "$REGISTRY" <<'PY'
+import json,os,sys
+reg=json.load(open(sys.argv[1])) if os.path.exists(sys.argv[1]) else {}
+for k,v in reg.items():
+    if v.get("backend")=="bb" and v.get("thread_id"): print(v["thread_id"])
+PY
+)
+    for t in $tids; do bb_kill "$t"; done
+}
 bb_refresh()    { _bb_todo refresh; }
 bb_self_close() { echo "self-close is not supported on the bb backend (a bb thread is not a PTY this process runs in)" >&2; return 1; }
 bb_whoami()     { echo "whoami is not supported on the bb backend" >&2; return 1; }
