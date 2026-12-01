@@ -166,6 +166,11 @@ PY
 )
     for t in $tids; do bb_kill "$t"; done
 }
-bb_refresh()    { _bb_todo refresh; }
+bb_refresh() {   # ID — bb has no Remote Control; print the thread's bb UI URL
+    local id="$1" base
+    base="${BB_APP_URL:-$(systemctl --user show bb-app.service -p Environment --value 2>/dev/null | tr ' ' '\n' | sed -n 's/^BB_APP_URL=//p')}"
+    [[ -n "$base" ]] || base="http://127.0.0.1:38886"
+    printf 'URL:      %s   (bb thread %s — open in the bb UI)\n' "$base" "$id"
+}
 bb_self_close() { echo "self-close is not supported on the bb backend (a bb thread is not a PTY this process runs in)" >&2; return 1; }
 bb_whoami()     { echo "whoami is not supported on the bb backend" >&2; return 1; }
