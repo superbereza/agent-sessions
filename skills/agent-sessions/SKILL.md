@@ -198,6 +198,12 @@ session's identity is its Claude `.jsonl` (uuid + cwd), so all three backends ar
 Invariant: one uuid is driven by one backend at a time (move stops the source first). The
 source's **model params** (model / effort / permission-mode) are carried to the target.
 
+**RC chat on move-out of herdr:** by default move **cleanly disconnects** the old Remote
+Control chat (`/remote-control` → Disconnect) so it **disappears** from claude.ai. Pass
+**`--keep-rc`** to instead leave it as a **ghost** ("Can't reach your computer — will reconnect")
+— useful when you want the old RC chat to stay around. **Ask the owner which they want** when it
+isn't obvious. (Same flag on `move --self`.)
+
 **Self-move** — moving the session you are *inside*: closing your own herdr pane kills the mover
 mid-move, so use `agent-sessions move --self --to <backend> [name]`. It writes a **detached**
 mover (`setsid`, outlives this process), closes the pane, waits for the `--resume` lock, then

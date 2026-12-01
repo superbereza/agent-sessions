@@ -140,6 +140,9 @@ herdr_kill() {
     local target="$1" info pane ws name pids n
     info=$(_hh pane-of "$target") || die "kill: no live herdr session '$target'"
     IFS=$'\t' read -r pane ws name _ <<< "$info"
+    # Clean RC disconnect BEFORE killing the pane, so the claude.ai chat disappears
+    # instead of ghosting as "Can't reach your computer". --keep-rc keeps the ghost.
+    (( ${OPT_keep_rc:-0} )) || _herdr_disconnect_rc "${name:-$pane}" "$pane" >/dev/null 2>&1 || true
     pids=$(_hh pids "$pane"); pids="$pids $(_tree_pids $pids)"
     n=$(_hh ws-panes "$ws")
     if [[ "$n" == 1 ]]; then _H workspace close "$ws" >/dev/null; else _H pane close "$pane" >/dev/null; fi
@@ -208,7 +211,8 @@ _herdr_disconnect_rc() {   # <name/target> <pane>
     local target="$1" pane="$2" screen
     _hh bridge "$pane" || return 0
     _H pane send-keys "$pane" Escape >/dev/null 2>&1; sleep 0.6
-    _H agent prompt "$target" "/remote-control" >/dev/null 2>&1; sleep 2
+    # pane-level (works for a nameless self-move pane too, not just a named agent)
+    _H pane send-text "$pane" "/remote-control" >/dev/null 2>&1; _H pane send-keys "$pane" Enter >/dev/null 2>&1; sleep 2
     screen=$(_H pane read "$pane" --source visible --lines 18 2>/dev/null || true)
     if ! printf '%s' "$screen" | grep -q "Disconnect this session"; then
         _H pane send-keys "$pane" Enter >/dev/null 2>&1; sleep 1.5

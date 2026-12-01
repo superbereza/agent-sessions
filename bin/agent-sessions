@@ -168,8 +168,9 @@ Usage:
   $PROG ls                               Running sessions (every available backend, every agent)
   $PROG send [--raw] <session> <text…>   Message a LIVE session (adds a "from … — to reply" header)
   $PROG kill <session> | --all           Close a session (its processes included)
-  $PROG move <session> --to bb|herdr|tmux  Re-adopt on another backend (carries model params; non-destructive)
-  $PROG move --self --to bb|herdr|tmux [name]  Move the CURRENT session (detached mover, runs off-pane)
+  $PROG move <session> --to bb|herdr|tmux [--keep-rc]  Re-adopt on another backend (carries model; non-destructive)
+  $PROG move --self --to bb|herdr|tmux [name] [--keep-rc]  Move the CURRENT session (detached mover, runs off-pane)
+                                         --keep-rc: leave the old Remote Control chat as a ghost instead of clean-disconnecting it
   $PROG self-close                       From INSIDE a session: deregister from claude-keep, close itself
   $PROG refresh <session>                Claude: re-issue /remote-control for a fresh URL (same chat)
   $PROG reconnect <session> | --all      Claude: release the stale RC chat + relaunch → FRESH named
@@ -360,13 +361,14 @@ PY
 # move a session between backends: the session's identity is its Claude uuid
 # (its .jsonl), so we stop it on the source and re-adopt it on the target.
 cmd_move() {
-    local query="" target="" self=0 smodel="" seffort=""
+    local query="" target="" self=0 smodel="" seffort="" keep_rc=0
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --to) target="${2:-}"; shift ;;
             --self) self=1 ;;
             --model) smodel="${2:-}"; shift ;;
             --effort) seffort="${2:-}"; shift ;;
+            --keep-rc) keep_rc=1 ;;
             -*)   die "move: unknown flag '$1'" ;;
             *)    if [[ -z "$query" ]]; then query="$1"; else die "move: unexpected argument '$1'"; fi ;;
         esac
@@ -375,7 +377,7 @@ cmd_move() {
     [[ -n "$target" ]] || { echo "usage: $PROG move <session> --to bb|herdr|tmux   |   $PROG move --self --to <backend> [name] [--model M] [--effort E]" >&2; exit 2; }
     case "$target" in bb|herdr|tmux) ;; *) die "move: --to must be bb, herdr or tmux (got '$target')" ;; esac
     backend_available "$target" || die "move: target backend '$target' is not available"
-    (( self )) && { cmd_move_self "$target" "$query" "$smodel" "$seffort"; return $?; }
+    (( self )) && { cmd_move_self "$target" "$query" "$smodel" "$seffort" "$keep_rc"; return $?; }
 
     [[ -n "$query" ]] || { echo "usage: $PROG move <session> --to <backend>" >&2; exit 2; }
     resolve_any "$query" || { echo "move: no session '$query'" >&2; exit 1; }
@@ -387,7 +389,8 @@ cmd_move() {
     [[ -n "$uuid" ]] || die "move: no conversation id known for '$query' — only sessions with a resumable uuid can move"
     [[ -n "$cwd"  ]] || die "move: no cwd recorded for '$query'"
     [[ -n "$agent" ]] || agent="$CFG_default_agent"
-    echo "move: $query  ($src -> $target)   uuid=$uuid  cwd=$cwd${model:+  model=$model}"
+    echo "move: $query  ($src -> $target)   uuid=$uuid  cwd=$cwd${model:+  model=$model}$( (( keep_rc )) && echo '  (keep RC ghost)')"
+    OPT_keep_rc=$keep_rc   # herdr_kill reads this: clean RC disconnect by default, keep ghost on --keep-rc
     "${src}_kill" "$sid"
     sleep 3   # let the source release the --resume lock before the target adopts
     # the session's transcript (.jsonl) is untouched — if the adopt below fails,
@@ -403,7 +406,7 @@ cmd_move() {
 # writes a DETACHED mover (setsid) that outlives this process and finishes the
 # adopt — "run it NOT from the pane". The caller (the session) triggers it.
 cmd_move_self() {
-    local target="$1" want_title="${2:-}" smodel="${3:-}" seffort="${4:-}"
+    local target="$1" want_title="${2:-}" smodel="${3:-}" seffort="${4:-}" keep_rc="${5:-0}"
     local pane="${HERDR_PANE_ID:-}"
     [[ -n "$pane" ]] || die "move --self: not inside a herdr session (HERDR_PANE_ID unset) — run a normal move from another session"
     local sinfo
@@ -424,8 +427,19 @@ print("%s\t%s"%((a.get("agent_session") or {}).get("value",""),a.get("cwd","")))
     cat > "$mover" <<EOF
 #!/usr/bin/env bash
 set -uo pipefail
-echo "=== move --self dev session -> $target @ \$(date -Is) ==="
+KEEP=$keep_rc
 HERDR=\$(command -v herdr || echo "\$HOME/.local/bin/herdr")
+echo "=== move --self dev session -> $target @ \$(date -Is) ==="
+if [ "\$KEEP" != 1 ]; then
+  echo "[rc] clean-disconnecting the Remote Control chat (pass --keep-rc to keep it as a ghost) ..."
+  "\$HERDR" pane send-keys "$pane" Escape >/dev/null 2>&1; sleep 1
+  "\$HERDR" pane send-text "$pane" "/remote-control" >/dev/null 2>&1; "\$HERDR" pane send-keys "$pane" Enter >/dev/null 2>&1; sleep 3
+  scr=\$("\$HERDR" pane read "$pane" --source visible --lines 18 2>/dev/null || true)
+  printf '%s' "\$scr" | grep -q "Disconnect this session" || { "\$HERDR" pane send-keys "$pane" Enter >/dev/null 2>&1; sleep 2; }
+  "\$HERDR" pane send-keys "$pane" Up >/dev/null 2>&1; sleep 0.5
+  "\$HERDR" pane send-keys "$pane" Up >/dev/null 2>&1; sleep 0.5
+  "\$HERDR" pane send-keys "$pane" Enter >/dev/null 2>&1; sleep 3
+fi
 "\$HERDR" pane close "$pane" 2>&1 || "\$HERDR" workspace close "$ws" 2>&1 || true
 sleep 7
 pgrep -f "resume $suuid" >/dev/null 2>&1 && { pkill -f "resume $suuid" 2>&1 || true; sleep 4; }
@@ -462,7 +476,7 @@ cmd_reconnect() {
 }
 
 # ---------------------------------------------------------------------------
-OPT_resume="" OPT_model="" OPT_effort="" OPT_permission_mode="" OPT_backend="" OPT_agent=""
+OPT_resume="" OPT_model="" OPT_effort="" OPT_permission_mode="" OPT_backend="" OPT_agent="" OPT_keep_rc=0
 _args=()
 while [[ $# -gt 0 ]]; do
     case "$1" in

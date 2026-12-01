@@ -19,8 +19,8 @@ agent-sessions spawn <path> [name] [--agent claude|codex|<name>] [--prompt T | -
 agent-sessions ls                              # every backend, every agent
 agent-sessions send [--raw] <session> <text…>  # message a LIVE session (from/reply header)
 agent-sessions kill <session> | --all          # close (processes included)
-agent-sessions move <session> --to bb|herdr|tmux  # re-adopt on another backend (carries model params; non-destructive)
-agent-sessions move --self --to bb|herdr|tmux [name]  # move the CURRENT session (detached mover — runs off-pane)
+agent-sessions move <session> --to bb|herdr|tmux [--keep-rc]  # re-adopt elsewhere; carries model; clean-disconnects the RC chat (--keep-rc = leave it ghosting)
+agent-sessions move --self --to bb|herdr|tmux [name] [--keep-rc]  # move the CURRENT session (detached mover — runs off-pane)
 agent-sessions self-close                      # from INSIDE a session: deregister from claude-keep + close itself
 agent-sessions refresh <session>               # Claude: fresh Remote Control URL (same chat)
 agent-sessions reconnect <session> | --all     # Claude: release stale RC chat + relaunch → fresh named chat under the CURRENT account (after an account switch)
