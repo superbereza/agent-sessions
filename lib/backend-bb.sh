@@ -88,7 +88,6 @@ PY
 }
 
 # --- contract -------------------------------------------------------------
-_bb_todo() { echo "bb backend: '${1:-this}' not yet implemented" >&2; return 1; }
 bb_spawn() {   # ABS_PATH TITLE SHOW_URL PROMPT  (reads AGENT, OPT_resume, OPT_model)
     local abs="$1" title="$2" show_url="$3" prompt="$4"
     _bb_cli_ok || die "bb server not reachable (:38886) — is bb-app running?"
