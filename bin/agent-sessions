@@ -85,6 +85,7 @@ backend_available() {
         herdr) local h; h=$(resolve_herdr) || return 1
                [[ "${HERDR_ENV:-}" == 1 ]] && return 0
                "$h" status server 2>/dev/null | grep -q 'status: running' ;;
+        bb)    _bb_cli_ok ;;
         *)     return 1 ;;
     esac
 }
@@ -93,8 +94,8 @@ pick_backend() {
     local b="${OPT_backend:-$CFG_backend}"
     case "$b" in
         auto|"") if backend_available herdr; then echo herdr; elif backend_available tmux; then echo tmux; else echo none; fi ;;
-        tmux|herdr) echo "$b" ;;
-        *) die "unknown backend '$b' (supported: auto, tmux, herdr)" ;;
+        tmux|herdr|bb) echo "$b" ;;
+        *) die "unknown backend '$b' (supported: auto, tmux, herdr, bb)" ;;
     esac
 }
 
@@ -103,6 +104,7 @@ search_backends() {
     if [[ "$b" == auto || -z "$b" ]]; then
         backend_available herdr && echo herdr
         backend_available tmux && echo tmux
+        backend_available bb && echo bb
     else echo "$b"; fi
     return 0
 }
@@ -344,6 +346,8 @@ source "$SCRIPT_ROOT/lib/agents.sh"
 source "$SCRIPT_ROOT/lib/backend-tmux.sh"
 # shellcheck source=../lib/backend-herdr.sh
 source "$SCRIPT_ROOT/lib/backend-herdr.sh"
+# shellcheck source=../lib/backend-bb.sh
+source "$SCRIPT_ROOT/lib/backend-bb.sh"
 
 case "${1:-}" in
     -h|--help|help) usage ;;
