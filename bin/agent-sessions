@@ -188,6 +188,7 @@ Spawn flags:
   --resume, -r ID         Resume a conversation (claude: session uuid, codex: session id)
   --model, -m M  --effort, -e E  --permission-mode PM     override [agents.<name>] for this session
   --url, -u               Claude: also print the claude.ai/code URL
+  --project ID|NAME       bb backend: force the target project (else grouped by git remote; set for repos with no remote)
 Global:  --backend tmux|herdr|bb|auto
          --agent NAME on send/kill/refresh: only look at sessions of that agent
          (e.g. a workspace holding both a claude and a codex pane)
@@ -211,6 +212,7 @@ cmd_spawn() {
             --model|-m)        [[ -n "${2:-}" ]] || die "--model requires a value"; OPT_model="$2"; shift ;;
             --effort|-e)       [[ -n "${2:-}" ]] || die "--effort requires a level"; OPT_effort="$2"; shift ;;
             --permission-mode) [[ -n "${2:-}" ]] || die "--permission-mode requires a mode"; OPT_permission_mode="$2"; shift ;;
+            --project)         [[ -n "${2:-}" ]] || die "--project requires an id or name"; OPT_project="$2"; shift ;;
             --) shift; while [[ $# -gt 0 ]]; do pos+=("$1"); shift; done; break ;;
             -*) die "spawn: unknown flag '$1' (see $PROG help)" ;;
             *)  pos+=("$1") ;;
@@ -353,6 +355,12 @@ reg=json.load(open(sys.argv[1])) if os.path.exists(sys.argv[1]) else {}
 q,sid,u,t,a=sys.argv[2],sys.argv[3],sys.argv[4],sys.argv[5],sys.argv[6]
 ent=next((v for k,v in reg.items() if q in (k,v.get("pane"),v.get("title")) or v.get("pane")==sid),{})
 p=ent.get("params",{}) or {}
+# No resumable conversation id (e.g. a codex herdr session — we don't track its
+# session id) → refuse here, BEFORE the caller kills the source. A leading empty
+# uuid would otherwise be eaten by `read`'s IFS handling and shift every field,
+# slipping past the uuid guard and orphaning the session.
+if not u:
+    sys.exit(1)
 print("\t".join([u,ent.get("cwd",""),t,a,p.get("model","") or "",p.get("effort","") or "",p.get("permission_mode","") or ""]))
 PY
     fi
@@ -383,7 +391,8 @@ cmd_move() {
     resolve_any "$query" || { echo "move: no session '$query'" >&2; exit 1; }
     local src="$R_BACKEND" sid="$R_ID"
     [[ "$src" == "$target" ]] && die "move: '$query' is already on $target"
-    local info; info=$(_move_info "$src" "$sid" "$query") || die "move: could not read details for '$query'"
+    local info
+    info=$(_move_info "$src" "$sid" "$query") || die "move: '$query' has no resumable conversation id — codex (and other non-claude) herdr sessions aren't tracked for moving yet, so they can't be re-adopted. Left running in place."
     local uuid cwd title agent model effort permission
     IFS=$'\t' read -r uuid cwd title agent model effort permission <<< "$info"
     # 'auto'/'none' are agent-sessions placeholders, not real model/effort ids — don't pass them on
@@ -479,7 +488,7 @@ cmd_reconnect() {
 }
 
 # ---------------------------------------------------------------------------
-OPT_resume="" OPT_model="" OPT_effort="" OPT_permission_mode="" OPT_backend="" OPT_agent="" OPT_keep_rc=0
+OPT_resume="" OPT_model="" OPT_effort="" OPT_permission_mode="" OPT_backend="" OPT_agent="" OPT_keep_rc=0 OPT_project=""
 _args=()
 while [[ $# -gt 0 ]]; do
     case "$1" in

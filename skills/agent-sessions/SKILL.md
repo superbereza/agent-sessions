@@ -179,8 +179,10 @@ against the last seen, stored at `config dir/account`) and runs `reconnect --all
 
 Opt-in (`--backend bb`, or `backend = "bb"` in settings): a session is a **bb thread** in bb's
 own server + web UI, **not** a Remote Control phone-chat. bb must be running (tailnet UI on
-`:3443`). `spawn` finds-or-creates a bb project for the cwd, then starts the thread;
-`send` / `ls` / `kill` drive it through the `bb` CLI. `refresh` prints the bb UI URL (no RC);
+`:3443`). `spawn` puts the thread in the project **matching the cwd's git remote** — so all
+worktrees of one repo share a single project (not a project-per-cwd). For a repo with **no git
+remote**, or to override, pass `--project <id|name>` (created if the name is new). `send` / `ls`
+/ `kill` drive it through the `bb` CLI. `refresh` prints the bb UI URL (no RC);
 `self-close` / `whoami` are unsupported (a bb thread is not a PTY this process runs in); `heal`
 and `reconnect` skip bb entries — bb persists and resumes its own threads.
 

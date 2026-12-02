@@ -42,18 +42,48 @@ print(json.dumps({"agent":a[1],"backend":"bb","title":a[2],"cwd":a[3],
       "$AGENT" "$1" "$2" "$3" "$4" "$5" "$6")"
 }
 
-# ABS_PATH -> existing project id whose path matches, else create one.
+# ABS_PATH -> project id. Resolution order:
+#   1. --project <id|name> override (OPT_project) — exact; use it for repos with
+#      NO git remote, where grouping-by-remote can't apply.
+#   2. an existing project whose gitRemoteUrl == ABS_PATH's origin remote
+#      → every worktree of one repo lands in ONE project (no project-per-cwd).
+#   3. an existing project whose default-source path == ABS_PATH (legacy exact).
+#   4. create one (named after --project or basename, rooted at ABS_PATH).
+# NB: bb's JSON carries the path in sources[].path (top-level "path" is null) and
+# the remote as "gitRemoteUrl" — matching the wrong keys silently creates dupes.
 _bb_find_or_create_project() {
-    local path="$1" pid
-    pid=$(bb project list --json 2>/dev/null | python3 -I -c 'import json,sys
-want=sys.argv[1]
+    local path="$1" pid remote listing
+    listing=$(bb project list --json 2>/dev/null)
+    remote=$(git -C "$path" config --get remote.origin.url 2>/dev/null)
+    pid=$(printf '%s' "$listing" | OPT_project="${OPT_project:-}" python3 -I -c '
+import json,sys,os
+want_path=sys.argv[1]; want_remote=sys.argv[2]; override=os.environ.get("OPT_project","")
 try: d=json.load(sys.stdin)
 except Exception: d=[]
 items=d if isinstance(d,list) else d.get("projects",d.get("items",[]))
-print(next((p.get("id") for p in items if p.get("path")==want),""))' "$path")
-    [[ -z "$pid" ]] && pid=$(bb project create --name "$(basename "$path")" --root "$path" --json 2>/dev/null | python3 -I -c 'import json,sys
+def norm(u):
+    u=(u or "").strip()
+    return (u[:-4] if u.endswith(".git") else u).rstrip("/")
+def dpath(p):
+    ss=p.get("sources") or []
+    for s in ss:
+        if s.get("isDefault"): return s.get("path")
+    return (ss[0].get("path") if ss else p.get("path"))
+pid=""
+if override:
+    pid=next((p["id"] for p in items if p.get("id")==override or p.get("name")==override),"")
+if not pid and want_remote:
+    nr=norm(want_remote)
+    pid=next((p["id"] for p in items if nr and norm(p.get("gitRemoteUrl"))==nr),"")
+if not pid:
+    pid=next((p["id"] for p in items if dpath(p)==want_path),"")
+print(pid)' "$path" "$remote")
+    if [[ -z "$pid" ]]; then
+        local name="${OPT_project:-$(basename "$path")}"
+        pid=$(bb project create --name "$name" --root "$path" --json 2>/dev/null | python3 -I -c 'import json,sys
 try: print(json.load(sys.stdin).get("id",""))
 except Exception: print("")')
+    fi
     [[ -n "$pid" ]] && printf '%s\n' "$pid"
 }
 

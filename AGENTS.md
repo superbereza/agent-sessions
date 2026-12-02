@@ -15,7 +15,8 @@ Requires `python3`, tmux and/or herdr, and the agents you run.
 ## Cheat sheet
 
 ```bash
-agent-sessions spawn <path> [name] [--agent claude|codex|<name>] [--prompt T | --prompt-file F] [--model M] [--effort E]
+agent-sessions spawn <path> [name] [--agent claude|codex|<name>] [--prompt T | --prompt-file F] [--model M] [--effort E] [--project ID|NAME]
+#   --project: bb backend only — target project (default: grouped by git remote; set it for repos with no remote)
 agent-sessions ls                              # every backend, every agent
 agent-sessions send [--raw] <session> <text…>  # message a LIVE session (from/reply header)
 agent-sessions kill <session> | --all          # close (processes included)
