@@ -186,10 +186,13 @@ remote**, or to override, pass `--project <id|name>` (created if the name is new
 `self-close` / `whoami` are unsupported (a bb thread is not a PTY this process runs in); `heal`
 and `reconnect` skip bb entries — bb persists and resumes its own threads.
 
-**Adopt** an existing Claude session into bb:
-`agent-sessions spawn <cwd> <title> --backend bb --resume <uuid>` — bb drives the real session
-(`claude --resume <uuid>` in place). The cwd must match the session's. Its prior scrollback is not
-mirrored into bb's UI, but the agent keeps full context.
+**Adopt** an existing session into bb:
+`agent-sessions spawn <cwd> <title> --backend bb --agent claude|codex --resume <id>` — bb drives the
+real session in place. `<id>` is the claude session uuid or the codex session id; bb keys both off
+`provider_thread_id`, so the repoint resumes the real conversation (codex verified 2026-12-02 — the
+adopted thread recalled full prior context). The cwd must match the session's. Prior scrollback isn't
+mirrored into bb's UI, but the agent keeps full context. `move` discovers a codex id automatically
+(from `~/.codex` rollouts); for a bare `spawn --resume` you pass it.
 
 ## Moving a session — `move`
 

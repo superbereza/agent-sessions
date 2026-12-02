@@ -188,9 +188,9 @@ except Exception: print("")')
             jf="$HOME/.claude/projects/$enc/$uuid.jsonl"
             [[ -f "$jf" ]] || echo "adopt: no transcript for $uuid under $abs — bb will start it fresh" >&2
         fi
-        # NB codex-into-bb resume is unverified: bb's codex provider may not honor
-        # a repointed provider_thread_id (= codex session id). If it starts fresh,
-        # the ~/.codex rollout is intact — recover with `codex resume <id>`.
+        # codex-into-bb resume WORKS (verified 2026-12-02): bb's codex provider keys
+        # off provider_thread_id, which IS the codex session id, so repointing it
+        # resumes the ~/.codex rollout in place — same mechanism as claude's uuid.
         _bb_repoint_identity "$tid" "$uuid" >/dev/null || die "bb adopt: failed to repoint $tid -> $uuid"
         bb thread stop "$tid" >/dev/null 2>&1   # release the warm runtime → next turn re-reads events (resumes uuid)
         [[ -n "$deferred" ]] && bb thread tell "$tid" "$deferred" --mode queue >/dev/null 2>&1
