@@ -182,10 +182,15 @@ except Exception: print("")')
     if [[ -n "${OPT_resume:-}" ]]; then
         uuid="$OPT_resume"
         bb thread wait "$tid" --status idle >/dev/null 2>&1
-        local enc jf
-        enc=$(printf '%s' "$abs" | sed 's#[/.]#-#g')
-        jf="$HOME/.claude/projects/$enc/$uuid.jsonl"
-        [[ -f "$jf" ]] || echo "adopt: no transcript for $uuid under $abs — bb will start it fresh" >&2
+        if [[ "$prov" == claude ]]; then
+            local enc jf
+            enc=$(printf '%s' "$abs" | sed 's#[/.]#-#g')
+            jf="$HOME/.claude/projects/$enc/$uuid.jsonl"
+            [[ -f "$jf" ]] || echo "adopt: no transcript for $uuid under $abs — bb will start it fresh" >&2
+        fi
+        # NB codex-into-bb resume is unverified: bb's codex provider may not honor
+        # a repointed provider_thread_id (= codex session id). If it starts fresh,
+        # the ~/.codex rollout is intact — recover with `codex resume <id>`.
         _bb_repoint_identity "$tid" "$uuid" >/dev/null || die "bb adopt: failed to repoint $tid -> $uuid"
         bb thread stop "$tid" >/dev/null 2>&1   # release the warm runtime → next turn re-reads events (resumes uuid)
         [[ -n "$deferred" ]] && bb thread tell "$tid" "$deferred" --mode queue >/dev/null 2>&1

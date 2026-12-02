@@ -353,15 +353,42 @@ PY
 import json,os,sys
 reg=json.load(open(sys.argv[1])) if os.path.exists(sys.argv[1]) else {}
 q,sid,u,t,a=sys.argv[2],sys.argv[3],sys.argv[4],sys.argv[5],sys.argv[6]
-ent=next((v for k,v in reg.items() if q in (k,v.get("pane"),v.get("title")) or v.get("pane")==sid),{})
+ent=next((v for k,v in reg.items() if q in (k,v.get("pane"),v.get("title")) or v.get("pane")==sid),None)
+# Only sessions WE spawned (present in the registry) carry a trustworthy cwd and
+# identity. For an externally-spawned herdr pane (e.g. a zavod factory worker,
+# shown bracketed in `ls`) recon can hand back another pane's id and a bogus cwd,
+# so moving it would kill the pane and adopt garbage. Refuse here, BEFORE kill.
+if ent is None:
+    sys.exit(1)
 p=ent.get("params",{}) or {}
-# No resumable conversation id (e.g. a codex herdr session — we don't track its
-# session id) → refuse here, BEFORE the caller kills the source. A leading empty
-# uuid would otherwise be eaten by `read`'s IFS handling and shift every field,
-# slipping past the uuid guard and orphaning the session.
+cwd=ent.get("cwd","")          # authoritative path from the registry, never recon
+a=ent.get("agent","") or a
+if not cwd:
+    sys.exit(1)
+# Codex launches generate their OWN session id (we don't pass/store one), so
+# recon gives no uuid. Discover it: the most-recent ~/.codex rollout whose
+# session_meta cwd matches this session's cwd — `codex resume <id>` then drives
+# it on the target backend. (Heuristic: newest rollout for the cwd = this pane's,
+# since an idle pane being moved is the last codex to have touched that dir.)
+if not u and a=="codex":
+    import glob
+    cands=[]
+    for f in glob.glob(os.path.expanduser("~/.codex/sessions")+"/**/rollout-*.jsonl",recursive=True):
+        try: cands.append((os.path.getmtime(f),f))
+        except OSError: pass
+    for _mt,f in sorted(cands,reverse=True):
+        try:
+            with open(f) as fh: meta=json.loads(fh.readline())
+        except Exception: continue
+        pl=meta.get("payload",{}) if meta.get("type")=="session_meta" else {}
+        if pl.get("cwd")==cwd:
+            u=pl.get("session_id") or pl.get("id") or ""
+            break
+# Still no resumable conversation id → refuse here, BEFORE the caller kills the
+# source, instead of a bad field slipping past the guard and orphaning it.
 if not u:
     sys.exit(1)
-print("\t".join([u,ent.get("cwd",""),t,a,p.get("model","") or "",p.get("effort","") or "",p.get("permission_mode","") or ""]))
+print("\t".join([u,cwd,t,a,p.get("model","") or "",p.get("effort","") or "",p.get("permission_mode","") or ""]))
 PY
     fi
 }
@@ -392,7 +419,7 @@ cmd_move() {
     local src="$R_BACKEND" sid="$R_ID"
     [[ "$src" == "$target" ]] && die "move: '$query' is already on $target"
     local info
-    info=$(_move_info "$src" "$sid" "$query") || die "move: '$query' has no resumable conversation id — codex (and other non-claude) herdr sessions aren't tracked for moving yet, so they can't be re-adopted. Left running in place."
+    info=$(_move_info "$src" "$sid" "$query") || die "move: '$query' can't be moved — it isn't an agent-sessions-tracked session with a resumable id (externally-spawned/factory herdr panes, or a session with no recorded conversation id, can't be safely re-adopted). Left running in place."
     local uuid cwd title agent model effort permission
     IFS=$'\t' read -r uuid cwd title agent model effort permission <<< "$info"
     # 'auto'/'none' are agent-sessions placeholders, not real model/effort ids — don't pass them on
