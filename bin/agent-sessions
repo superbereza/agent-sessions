@@ -93,7 +93,13 @@ backend_available() {
 pick_backend() {
     local b="${OPT_backend:-$CFG_backend}"
     case "$b" in
-        auto|"") if backend_available herdr; then echo herdr; elif backend_available tmux; then echo tmux; else echo none; fi ;;
+        auto|"") # Running INSIDE a bb thread ($BB_THREAD_ID set)? Keep children in bb —
+                 # a bb session that spawns a helper wants it in the same UI, not a herdr
+                 # RC chat. (Explicit --backend / a non-auto config default still win.)
+                 if [[ -n "${BB_THREAD_ID:-}" ]] && backend_available bb; then echo bb
+                 elif backend_available herdr; then echo herdr
+                 elif backend_available tmux; then echo tmux
+                 else echo none; fi ;;
         tmux|herdr|bb) echo "$b" ;;
         *) die "unknown backend '$b' (supported: auto, tmux, herdr, bb)" ;;
     esac
