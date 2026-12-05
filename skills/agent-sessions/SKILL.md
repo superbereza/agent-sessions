@@ -24,7 +24,7 @@ the user reaches them through herdr (`herdr agent attach <name>`, herdr's web UI
 |---------|--------|
 | `agent-sessions spawn <path> [name] [flags]` | New session in `<path>` (created if missing). The `spawn` verb is required. |
 | `agent-sessions ls` | Running sessions, every backend, every agent |
-| `agent-sessions send [--raw] <session> <text…>` | Message a **live** session, with a from/reply header (`--raw` omits it) |
+| `agent-sessions send [--raw] [--file F\|-] <session> [<text…>\|-]` | Message a **live** session, with a from/reply header (`--raw` omits it); long or multi-line text: `--file F`, or `-` / `--file -` for stdin |
 | `agent-sessions kill <session>` / `kill --all` | Close; processes are made sure to be gone. `--all` on herdr touches only sessions agent-sessions spawned |
 | `agent-sessions move <session> --to bb\|herdr\|tmux` | Re-adopt the session on another backend (stops it on the source, resumes it on the target; never destructive) |
 | `agent-sessions self-close` | From **inside** a session: deregister from claude-keep, close itself |
@@ -115,6 +115,10 @@ Delivers the text as one paste + Enter (multi-line safe) into the live session, 
 The receiver knows who asks and how to answer — a two-way session-to-session channel (herdr has no
 built-in agent messaging). A herdr agent **blocked on a dialog** is refused — look first:
 `herdr agent read <name>`. In tmux a busy target just queues the message.
+
+Long or multi-line text — never squeeze it into one quoted argument: put it in a file and use
+`--file F`, or pipe it with `-` (`printf '%s' "$msg" | agent-sessions send <session> -`). Before 1.4.3 `-` was
+sent literally as the message «-».
 
 ## Ending a session — `self-close` / `kill`
 

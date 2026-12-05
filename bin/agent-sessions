@@ -286,10 +286,20 @@ cmd_agents() {
 cmd_send() {
     local raw=0
     [[ "${1:-}" == "--raw" ]] && { raw=1; shift; }
+    local file=""
+    [[ "${1:-}" == "--file" ]] && { file="${2:-}"; shift 2 || true; [[ -n "$file" ]] || die "send: --file needs a path (- for stdin)"; }
     local q="${1:-}"; shift || true
     local text="$*"
-    [[ -n "$q" ]] || die "send: usage: $PROG send [--raw] <session> <text…>"
-    [[ -n "$text" ]] || die "send: nothing to send"
+    [[ -n "$q" ]] || die "send: usage: $PROG send [--raw] [--file F|-] <session> [<text…>|-]"
+    # "-" as the whole text, or --file -, reads the message from stdin; --file F from a file
+    # (multi-line text without shell quoting). A literal "-" is never sent.
+    if [[ -n "$file" ]]; then
+        [[ -z "$text" ]] || die "send: give the text either as arguments or with --file, not both"
+        if [[ "$file" == "-" ]]; then text=$(cat); else text=$(cat -- "$file") || die "send: cannot read $file"; fi
+    elif [[ "$text" == "-" ]]; then
+        text=$(cat)
+    fi
+    [[ -n "${text//[[:space:]]/}" ]] || die "send: nothing to send"
     resolve_any "$q" || exit 1
     local from="" cb; cb=$(current_backend)
     if (( !raw )) && [[ "$cb" != none ]]; then
