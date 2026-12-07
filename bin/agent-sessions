@@ -177,6 +177,9 @@ Usage:
   $PROG move <session> --to bb|herdr|tmux [--keep-rc]  Re-adopt on another backend (carries model; non-destructive)
   $PROG move --self --to bb|herdr|tmux [name] [--keep-rc]  Move the CURRENT session (detached mover, runs off-pane)
                                          --keep-rc: leave the old Remote Control chat as a ghost instead of clean-disconnecting it
+  $PROG branch [title] [--from <session>] [--worktree [--base B]] [--seed T|--seed-file F] [--prompt T|--prompt-file F] [--at SEQ]
+                                         Fork a session (carries its history) into a NEW registered chat; original keeps running.
+                                         Default source: the CURRENT session. --worktree: fork into a fresh git worktree. (bb only)
   $PROG self-close                       From INSIDE a session: deregister from claude-keep, close itself
   $PROG refresh <session>                Claude: re-issue /remote-control for a fresh URL (same chat)
   $PROG reconnect <session> | --all      Claude: release the stale RC chat + relaunch → FRESH named
@@ -556,6 +559,48 @@ source "$SCRIPT_ROOT/lib/backend-bb.sh"
 # shellcheck source=../lib/autoresolve.sh
 source "$SCRIPT_ROOT/lib/autoresolve.sh"
 
+# Branch a conversation: fork a session (carrying its history) into a NEW
+# registered session, leaving the original running. v1: bb backend only.
+cmd_branch() {
+    local title="" from="" worktree="" base="" seed="" seedfile="" prompt="" promptfile="" at=""
+    local -a pos=()
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --from)        [[ -n "${2:-}" ]] || die "--from requires a session"; from="$2"; shift ;;
+            --worktree|-w) worktree=1 ;;
+            --base)        [[ -n "${2:-}" ]] || die "--base requires a branch name"; base="$2"; shift ;;
+            --seed)        [[ -n "${2:-}" ]] || die "--seed requires text"; seed="$2"; shift ;;
+            --seed-file)   [[ -f "${2:-}" ]] || die "--seed-file: no such file: ${2:-}"; seedfile="$2"; shift ;;
+            --prompt|-p)   [[ -n "${2:-}" ]] || die "--prompt requires text"; prompt="$2"; shift ;;
+            --prompt-file) [[ -f "${2:-}" ]] || die "--prompt-file: no such file: ${2:-}"; promptfile="$2"; shift ;;
+            --at)          [[ -n "${2:-}" ]] || die "--at requires a sequence number"; at="$2"; shift ;;
+            --) shift; while [[ $# -gt 0 ]]; do pos+=("$1"); shift; done; break ;;
+            -*) die "branch: unknown flag '$1' (see $PROG help)" ;;
+            *)  pos+=("$1") ;;
+        esac
+        shift
+    done
+    title="${pos[0]:-}"
+    [[ -n "$seed" && -n "$seedfile" ]]     && die "branch: pass only one of --seed / --seed-file"
+    [[ -n "$prompt" && -n "$promptfile" ]] && die "branch: pass only one of --prompt / --prompt-file"
+    [[ -n "$base" && -z "$worktree" ]]     && die "branch: --base <branch> only applies with --worktree"
+
+    local src=""
+    if [[ -n "$from" ]]; then
+        if src=$(bb_resolve "$from"); then :; else
+            local rc=$?
+            [[ $rc -eq 2 ]] && die "branch: '$from' is ambiguous — be more specific"
+            [[ "$from" == thr_* ]] && src="$from" \
+                || die "branch: no bb session matches '$from' (v1 branches bb sessions only)"
+        fi
+    else
+        src="${BB_THREAD_ID:-}"
+        [[ -n "$src" ]] || die "branch: not inside a bb session — pass --from <session>.
+   (v1 supports bb sessions only; tmux/herdr claude --fork-session is a follow-up.)"
+    fi
+    bb_branch "$src" "$title" "$worktree" "$base" "$seed" "$seedfile" "$prompt" "$promptfile" "$at"
+}
+
 case "${1:-}" in
     -h|--help|help) usage ;;
     -V|--version|version) cmd_version ;;
@@ -566,11 +611,12 @@ case "${1:-}" in
     spawn)      shift; cmd_spawn "$@" ;;
     refresh)    shift; cmd_refresh "$@" ;;
     move)       shift; cmd_move "$@" ;;
+    branch)     shift; cmd_branch "$@" ;;
     send)       shift; cmd_send "$@" ;;
     self-close) cmd_self_close ;;
     heal)       shift; cmd_heal "$@" ;;
     reconnect)  shift; cmd_reconnect "$@" ;;
     config)     shift; cmd_config "$@" ;;
     *)          die "unknown command '$1'. To spawn a session: $PROG spawn <path> [name].
-   Subcommands: spawn · ls · send · kill · refresh · reconnect · self-close · heal · agents · config · version · help" ;;
+   Subcommands: spawn · ls · send · kill · move · branch · refresh · reconnect · self-close · heal · agents · config · version · help" ;;
 esac

@@ -1,6 +1,6 @@
 ---
 name: agent-sessions
-description: "Spawn, message, list and close coding-agent sessions — Claude Code, Codex, or any CLI agent — in herdr workspaces, tmux, or bb (getbb.app threads — pass --backend bb; agent and backend otherwise picked from a settings file). PRIMARY use — start a NEW session in any folder without leaving the current one: \"create another chat with Claude\", \"spin up a Codex session in <folder>\", \"подними сессию / подними кодекс\", \"open a new chat in <folder>\", \"заведи чат/сессию в бб\", \"new thread in bb\", \"spawn in bb\" (use --backend bb), hand a task off to a fresh session, run a parallel agent in another repo, get a second opinion from another agent (--agent codex; --prompt / --prompt-file seeds the first task; Claude sessions appear as a Remote Control chat on the user's phone). ALSO use to DRIVE or CLOSE running sessions — send a message into a live one (\"tell the <X> session\", \"ask codex in <X>\", \"reply to that session\"), list them, end one. When a session is asked to close ITSELF — \"close this session\", \"end this chat\", \"self-close\", \"закрой / заверши эту сессию\" — run `agent-sessions self-close` from inside it (do NOT use the app-level \"end chat\": it leaves the process running). After a herdr restart, `agent-sessions heal` restores sessions' launch flags. Settings: `agent-sessions config show`. Moving a machine from tmux to herdr: the herdr-migration skill."
+description: "Spawn, message, list and close coding-agent sessions — Claude Code, Codex, or any CLI agent — in herdr workspaces, tmux, or bb (getbb.app threads — pass --backend bb; agent and backend otherwise picked from a settings file). PRIMARY use — start a NEW session in any folder without leaving the current one: \"create another chat with Claude\", \"spin up a Codex session in <folder>\", \"подними сессию / подними кодекс\", \"open a new chat in <folder>\", \"заведи чат/сессию в бб\", \"new thread in bb\", \"spawn in bb\" (use --backend bb), hand a task off to a fresh session, run a parallel agent in another repo, get a second opinion from another agent (--agent codex; --prompt / --prompt-file seeds the first task; Claude sessions appear as a Remote Control chat on the user's phone). ALSO use to DRIVE or CLOSE running sessions — send a message into a live one (\"tell the <X> session\", \"ask codex in <X>\", \"reply to that session\"), list them, end one. BRANCH a conversation — \"сделай ветку этого диалога\", \"branch this chat\", \"форкни разговор\", \"ответвись отсюда\" — `agent-sessions branch [title]` forks the current (or `--from`) session into a NEW registered chat that carries its history, leaving the original running (`--worktree` for a fresh git worktree; bb sessions). When a session is asked to close ITSELF — \"close this session\", \"end this chat\", \"self-close\", \"закрой / заверши эту сессию\" — run `agent-sessions self-close` from inside it (do NOT use the app-level \"end chat\": it leaves the process running). After a herdr restart, `agent-sessions heal` restores sessions' launch flags. Settings: `agent-sessions config show`. Moving a machine from tmux to herdr: the herdr-migration skill."
 ---
 
 # agent-sessions
@@ -27,6 +27,7 @@ the user reaches them through herdr (`herdr agent attach <name>`, herdr's web UI
 | `agent-sessions send [--raw] [--file F\|-] <session> [<text…>\|-]` | Message a **live** session, with a from/reply header (`--raw` omits it); long or multi-line text: `--file F`, or `-` / `--file -` for stdin |
 | `agent-sessions kill <session>` / `kill --all` | Close; processes are made sure to be gone. `--all` on herdr touches only sessions agent-sessions spawned |
 | `agent-sessions move <session> --to bb\|herdr\|tmux` | Re-adopt the session on another backend (stops it on the source, resumes it on the target; never destructive) |
+| `agent-sessions branch [title] [--from <s>] [--worktree [--base B]] [--seed T\|--seed-file F] [--prompt T\|--prompt-file F] [--at SEQ]` | **Fork** a conversation into a NEW registered session that carries its history; the original keeps running, untouched. Default source: the **current** session. **bb only** (see below) |
 | `agent-sessions self-close` | From **inside** a session: deregister from claude-keep, close itself |
 | `agent-sessions refresh <session>` | Claude: re-issue `/remote-control` for a fresh URL (**same** chat) |
 | `agent-sessions reconnect <session>` / `reconnect --all` | Claude: release the stale RC chat + relaunch → a **fresh, correctly-named** chat under the **current** claude.ai account. Use after an account/org switch, or when a session's RC chat kept a wrong/auto name |
@@ -219,6 +220,33 @@ mover (`setsid`, outlives this process), closes the pane, waits for the `--resum
 adopts on the target — i.e. it runs **not from the pane**. This session ends and resumes on the
 target; the mover's log path and a `recover:` command are printed. (The caller triggers it;
 agent-sessions never self-kills the current session on its own.)
+
+## Branching a conversation — `branch`
+
+`agent-sessions branch [title]` **forks** a session into a NEW chat that carries the parent's
+full history up to now, then **registers** it (so it shows in `ls` and is driven like any other
+session). The original is **never touched** and keeps running — "going back" is just staying in
+it, no resume needed. This is for *"make a branch from you / сделай ветку этого диалога"*.
+
+- **Source:** the **current** session by default (the bb thread this process runs in, from
+  `$BB_THREAD_ID`); or `--from <session>` (resolved like `send`/`kill`, or a raw `thr_…`).
+- **Title:** `[title]` gets the `rc_prefix` (e.g. `dev-serv-in/<title>`); omitted → `<source>-branch`.
+  Pass a clean one — the point is to avoid the ugly auto names a bare `bb thread fork` leaves.
+- **`--worktree`** forks into a **fresh git worktree** environment (off `--base <branch>` if given);
+  **without it** the fork reuses the source's cwd — the *discussion-branch* case (no worktree).
+- **`--seed`/`--seed-file`** persists an agent-only *branch rule* (e.g. "here we only design X;
+  code/merges stay in the parent"). **`--prompt`/`--prompt-file`** gives the fork its first task
+  (omit → an **idle** fork that waits for the owner). **`--at SEQ`** forks at a past turn, not the tip.
+
+```bash
+agent-sessions branch zavod-harness-v2 --seed "Only design + knowledge tree; no merges here."
+agent-sessions branch fix-retry --from dev-serv-in/park-tz --worktree --base main --prompt "Try the retry-queue approach."
+```
+
+**bb only** (for now): the history is carried by bb's native `bb thread fork`; this command is a
+thin, *registering* wrapper over it. A plain `spawn` + a seed does **not** carry the conversation.
+From a tmux/herdr claude session it errors (that path — `claude --resume <uuid> --fork-session` —
+is a planned follow-up). codex has no fork primitive.
 
 ## Reporting back
 

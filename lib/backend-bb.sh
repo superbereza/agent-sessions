@@ -269,5 +269,100 @@ bb_refresh() {   # ID — bb has no Remote Control; print the thread's bb UI URL
     [[ -n "$base" ]] || base="http://127.0.0.1:38886"
     printf 'URL:      %s   (bb thread %s — open in the bb UI)\n' "$base" "$id"
 }
+# Registry entry for a thread_id -> "title\tcwd\tproject_id\tprovider" (bb only).
+_bb_reg_by_tid() {
+    python3 -I - "$REGISTRY" "$1" <<'PY'
+import json,os,sys
+reg=json.load(open(sys.argv[1])) if os.path.exists(sys.argv[1]) else {}
+tid=sys.argv[2]
+for k,v in reg.items():
+    if v.get("backend")=="bb" and v.get("thread_id")==tid:
+        print("\t".join([v.get("title",k),v.get("cwd",""),v.get("project_id",""),v.get("provider","")]))
+        break
+PY
+}
+
+# Prints the title if a registry key by that name already exists (else nothing).
+_bb_reg_has() {
+    python3 -I - "$REGISTRY" "$1" <<'PY'
+import json,os,sys
+reg=json.load(open(sys.argv[1])) if os.path.exists(sys.argv[1]) else {}
+if sys.argv[2] in reg: print(sys.argv[2])
+PY
+}
+
+# bb_branch SRC TITLE WORKTREE BASE SEED SEEDFILE PROMPT PROMPTFILE AT
+# Fork a bb thread (carries its full history) into a NEW registered session. The
+# source is untouched and keeps running. Worktree branches get a fresh git
+# worktree environment; otherwise the fork reuses the source's cwd.
+bb_branch() {
+    local src="$1" title="$2" worktree="$3" base="$4" seed="$5" seedfile="$6" prompt="$7" promptfile="$8" at="$9"
+    _bb_cli_ok || die "branch needs the bb backend (bb server on :38886) — is bb-app running?"
+
+    # Source metadata: prefer our registry; fall back to `bb thread show`.
+    local stitle scwd spid sprov
+    IFS=$'\t' read -r stitle scwd spid sprov <<< "$(_bb_reg_by_tid "$src")"
+    if [[ -z "$scwd" || -z "$sprov" ]]; then
+        local shown; shown=$(bb thread show "$src" --json 2>/dev/null) \
+            || die "branch: can't read source thread '$src'"
+        IFS=$'\t' read -r stitle scwd spid sprov < <(printf '%s' "$shown" | python3 -I -c '
+import json,sys
+try:
+    d=json.load(sys.stdin); t=d.get("thread",d); e=d.get("environment") or {}
+    p=t.get("providerId","") or t.get("provider","")
+    p="claude-code" if "claude" in p else ("codex" if "codex" in p else p)
+    print("\t".join([t.get("title",""), e.get("path",""), t.get("projectId",""), p]))
+except Exception:
+    print("\t\t\t")') || true
+    fi
+    [[ -n "$sprov" ]] || sprov=claude-code
+
+    # Clean title: given (prefixed) or derived "<source>-branch" (never bb's "(1) …").
+    if [[ -n "$title" ]]; then title=$(make_title "$title" ""); else title=$(make_title "${stitle##*/}-branch" ""); fi
+    # Keep the registry key unique: a deterministic derived title (or a repeated
+    # explicit one) must not clobber an existing tracked session's entry.
+    local base_title="$title" n=2
+    while [[ -n "$(_bb_reg_has "$title")" ]]; do title="${base_title}-${n}"; n=$((n+1)); done
+
+    local -a fa=(thread fork "$src" --title "$title" --json)
+    if [[ -n "$worktree" ]]; then
+        fa+=(--new-environment worktree)
+        [[ -n "$base" ]] && fa+=(--base-branch "$base")
+    else
+        [[ -n "$scwd" ]] || die "branch: source cwd unknown — pass --worktree or check the source"
+        fa+=(--environment "$scwd")
+    fi
+    [[ -n "$seed" ]]       && fa+=(--agent-context-seed "$seed")
+    [[ -n "$seedfile" ]]   && fa+=(--agent-context-seed "$(cat "$seedfile")")
+    [[ -n "$prompt" ]]     && fa+=(--prompt "$prompt")
+    [[ -n "$promptfile" ]] && fa+=(--prompt-file "$promptfile")
+    [[ -n "$at" ]]         && fa+=(--source-seq-end "$at")
+
+    local out ntid npid ncwd
+    # Capture stdout ONLY — folding stderr in (2>&1) would corrupt the JSON when a
+    # successful fork also prints a progress/deprecation line. On failure bb's
+    # error shows on the terminal and die fires.
+    out=$(bb "${fa[@]}") || die "bb thread fork failed (bb printed the error above)"
+    IFS=$'\t' read -r ntid npid ncwd < <(printf '%s' "$out" | python3 -I -c '
+import json,sys
+try:
+    d=json.load(sys.stdin); t=d.get("thread",d); e=d.get("environment") or {}
+    print("\t".join([t.get("id",""), t.get("projectId",""), e.get("path","")]))
+except Exception:
+    print("\t\t")') || true
+    [[ -n "$ntid" ]] || die "bb: forked, but could not parse the new thread id from: $out"
+    [[ -n "$ncwd" ]] || ncwd="$scwd"
+    [[ -n "$npid" ]] || npid="$spid"
+
+    # Register so the fork is a first-class session (not "мимо реестра"). uuid is
+    # empty — a fresh fork has no Claude session id until its first turn. AGENT
+    # (read by _bb_reg_put) is the source's, derived from its provider.
+    local AGENT; case "$sprov" in codex) AGENT=codex ;; *) AGENT=claude ;; esac
+    _bb_reg_put "$title" "$ncwd" "$ntid" "$npid" "$sprov" ""
+    printf 'BRANCH:  %s   (bb thread %s)   forked from %s\n' "$title" "$ntid" "$src"
+    [[ -n "$worktree" ]] && printf '  worktree: %s\n' "$ncwd"
+    printf '  reach it:  %s send "%s" "…"   (or open it in the bb UI)\n' "$PROG" "$title"
+}
+
 bb_self_close() { echo "self-close is not supported on the bb backend (a bb thread is not a PTY this process runs in)" >&2; return 1; }
 bb_whoami()     { echo "whoami is not supported on the bb backend" >&2; return 1; }
