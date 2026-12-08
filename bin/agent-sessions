@@ -179,7 +179,8 @@ Usage:
                                          --keep-rc: leave the old Remote Control chat as a ghost instead of clean-disconnecting it
   $PROG branch [title] [--from <session>] [--worktree [--base B]] [--seed T|--seed-file F] [--prompt T|--prompt-file F] [--at SEQ]
                                          Fork a session (carries its history) into a NEW registered chat; original keeps running.
-                                         Default source: the CURRENT session. --worktree: fork into a fresh git worktree. (bb only)
+                                         Default source: the CURRENT session. --worktree: fork into a fresh git worktree.
+                                         bb (bb thread fork) and claude on herdr/tmux (claude --resume --fork-session)
   $PROG self-close                       From INSIDE a session: deregister from claude-keep, close itself
   $PROG refresh <session>                Claude: re-issue /remote-control for a fresh URL (same chat)
   $PROG reconnect <session> | --all      Claude: release the stale RC chat + relaunch → FRESH named
@@ -535,6 +536,7 @@ cmd_reconnect() {
 
 # ---------------------------------------------------------------------------
 OPT_resume="" OPT_model="" OPT_effort="" OPT_permission_mode="" OPT_backend="" OPT_agent="" OPT_keep_rc=0 OPT_project=""
+OPT_fork="" OPT_session_id=""   # branch: claude --fork-session into a pinned new session id
 _args=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -559,8 +561,83 @@ source "$SCRIPT_ROOT/lib/backend-bb.sh"
 # shellcheck source=../lib/autoresolve.sh
 source "$SCRIPT_ROOT/lib/autoresolve.sh"
 
+# Create a git worktree off SRCCWD's repo on a new branch named after the title;
+# print its path. Used by `branch --worktree` for claude (bb does its own).
+_make_worktree() {
+    local srccwd="$1" base="$2" title="$3"
+    local root; root=$(git -C "$srccwd" rev-parse --show-toplevel 2>/dev/null) \
+        || die "branch --worktree: '$srccwd' is not a git repository"
+    local slug; slug=$(printf '%s' "${title##*/}" | tr -c 'A-Za-z0-9._-' '-' | sed 's/-\{2,\}/-/g; s/^-//; s/-$//')
+    [[ -n "$slug" ]] || slug="branch"
+    local wt="$root/.worktrees/$slug"
+    [[ -e "$wt" ]] && die "branch --worktree: '$wt' already exists — pass a different [title]"
+    git -C "$root" worktree add "$wt" -b "$slug" "${base:-HEAD}" >&2 \
+        || die "branch --worktree: 'git worktree add' failed (branch '$slug' may already exist — pass a different [title] or --base)"
+    printf '%s' "$wt"
+}
+
+# Self-info for the CURRENT herdr session, in _move_info's TSV shape
+# (uuid\tcwd\ttitle\tagent\tmodel\teffort\tpermission).
+_branch_self_herdr() {
+    local pane="${HERDR_PANE_ID:-}"; [[ -n "$pane" ]] || return 1
+    herdr agent list 2>/dev/null | python3 -I -c '
+import json,sys
+pane=sys.argv[1]
+try: agents=json.load(sys.stdin)["result"]["agents"]
+except Exception: sys.exit(1)
+a=next((x for x in agents if x.get("pane_id")==pane),None)
+if not a: sys.exit(1)
+uuid=(a.get("agent_session") or {}).get("value","")
+print("\t".join([uuid, a.get("cwd",""), "", "claude", "", "", ""]))' "$pane"
+}
+
+# Fork a claude herdr/tmux session: claude --resume <src> --fork-session
+# --session-id <new>, into a new registered session (optionally a worktree).
+# FROMLABEL is for display; INFO is the _move_info TSV of the source.
+_branch_claude() {
+    local fromlabel="$1" info="$2" title="$3" worktree="$4" base="$5" prompt="$6" promptfile="$7" backend="$8"
+    [[ "$backend" == bb ]] && die "branch: a claude session forks via claude --fork-session, which bb can't host — drop --backend (or use a bb source)"
+    local suuid scwd stitle sagent smodel seffort sperm
+    IFS=$'\t' read -r suuid scwd stitle sagent smodel seffort sperm <<< "$info"
+    [[ -n "$suuid" ]] || die "branch: couldn't determine the source conversation id"
+    [[ -n "$scwd" ]]  || die "branch: couldn't determine the source cwd"
+    [[ -z "$sagent" || "$sagent" == claude ]] || die "branch: only claude sessions can fork (source agent is '$sagent'; codex has no fork)"
+    # 'auto'/'none' are agent-sessions placeholders, not real ids — don't pass on.
+    [[ "$smodel"  == auto || "$smodel"  == none ]] && smodel=""
+    [[ "$seffort" == auto || "$seffort" == none ]] && seffort=""
+
+    # Clean, unique title.
+    local src_title="${stitle:-$(basename "$scwd")}"
+    if [[ -n "$title" ]]; then title=$(make_title "$title" ""); else title=$(make_title "${src_title##*/}-branch" ""); fi
+    local bt="$title" n=2
+    while [[ -n "$(_bb_reg_has "$title")" ]]; do title="${bt}-${n}"; n=$((n+1)); done
+
+    # Target cwd: a fresh worktree, or the source's cwd (discussion branch).
+    local tcwd="$scwd"
+    [[ -n "$worktree" ]] && tcwd=$(_make_worktree "$scwd" "$base" "$title")
+
+    local newid; newid=$(python3 -c 'import uuid;print(uuid.uuid4())')
+    OPT_resume="$suuid"; OPT_fork=1; OPT_session_id="$newid"; OPT_agent=claude
+    # Host the fork on the source's backend (herdr/tmux) unless the caller forced
+    # one — NOT bb (pick_backend auto would pick bb inside a bb session, but bb
+    # can't run claude --fork-session).
+    [[ -n "$OPT_backend" ]] || OPT_backend="$backend"
+    [[ -n "$smodel" ]]  && OPT_model="$smodel"
+    [[ -n "$seffort" ]] && OPT_effort="$seffort"
+    [[ -n "$sperm" ]]   && OPT_permission_mode="$sperm"
+    # Backend: honour an explicit --backend; else let pick_backend choose (herdr
+    # preferred). The fork is a new, independent session, so its host is free.
+    if [[ -n "$prompt" ]]; then cmd_spawn "$tcwd" "$title" --prompt "$prompt"
+    elif [[ -n "$promptfile" ]]; then cmd_spawn "$tcwd" "$title" --prompt-file "$promptfile"
+    else cmd_spawn "$tcwd" "$title"; fi
+    printf 'BRANCH:  %s   forked from %s   (new claude session %s)\n' "$title" "${fromlabel:-current}" "$newid"
+    [[ -n "$worktree" ]] && printf '  worktree: %s\n' "$tcwd"
+    return 0
+}
+
 # Branch a conversation: fork a session (carrying its history) into a NEW
-# registered session, leaving the original running. v1: bb backend only.
+# registered session, leaving the original running. bb → `bb thread fork`;
+# claude on herdr/tmux → `claude --resume --fork-session`.
 cmd_branch() {
     local title="" from="" worktree="" base="" seed="" seedfile="" prompt="" promptfile="" at=""
     local -a pos=()
@@ -585,20 +662,39 @@ cmd_branch() {
     [[ -n "$prompt" && -n "$promptfile" ]] && die "branch: pass only one of --prompt / --prompt-file"
     [[ -n "$base" && -z "$worktree" ]]     && die "branch: --base <branch> only applies with --worktree"
 
-    local src=""
+    # --seed and --at are bb-only (agent-context-seed / source event seq).
+    local claude_note=""
+    [[ -n "$seed$seedfile$at" ]] && claude_note="note: --seed/--at apply to bb sources only; ignored for a claude session"
+
     if [[ -n "$from" ]]; then
-        if src=$(bb_resolve "$from"); then :; else
-            local rc=$?
-            [[ $rc -eq 2 ]] && die "branch: '$from' is ambiguous — be more specific"
-            [[ "$from" == thr_* ]] && src="$from" \
-                || die "branch: no bb session matches '$from' (v1 branches bb sessions only)"
+        if resolve_any "$from"; then
+            local src="$R_BACKEND" sid="$R_ID"
+            if [[ "$src" == bb ]]; then
+                bb_branch "$sid" "$title" "$worktree" "$base" "$seed" "$seedfile" "$prompt" "$promptfile" "$at"; return
+            fi
+            local info; info=$(_move_info "$src" "$sid" "$from") \
+                || die "branch: '$from' has no resumable conversation id to fork (externally-spawned/factory panes can't be forked)"
+            [[ -n "$claude_note" ]] && echo "$claude_note" >&2
+            _branch_claude "$from" "$info" "$title" "$worktree" "$base" "$prompt" "$promptfile" "$src"; return
         fi
-    else
-        src="${BB_THREAD_ID:-}"
-        [[ -n "$src" ]] || die "branch: not inside a bb session — pass --from <session>.
-   (v1 supports bb sessions only; tmux/herdr claude --fork-session is a follow-up.)"
+        local rc=$?
+        [[ $rc -eq 2 ]] && die "branch: '$from' is ambiguous — be more specific"
+        # Not registry-resolvable: accept a raw bb thread id.
+        [[ "$from" == thr_* ]] && { bb_branch "$from" "$title" "$worktree" "$base" "$seed" "$seedfile" "$prompt" "$promptfile" "$at"; return; }
+        die "branch: no session matches '$from'"
     fi
-    bb_branch "$src" "$title" "$worktree" "$base" "$seed" "$seedfile" "$prompt" "$promptfile" "$at"
+
+    # No --from → the CURRENT session.
+    if [[ -n "${BB_THREAD_ID:-}" ]]; then
+        bb_branch "$BB_THREAD_ID" "$title" "$worktree" "$base" "$seed" "$seedfile" "$prompt" "$promptfile" "$at"; return
+    fi
+    if [[ -n "${HERDR_PANE_ID:-}" ]]; then
+        local info; info=$(_branch_self_herdr) || die "branch: couldn't read this herdr session from herdr"
+        [[ -n "$claude_note" ]] && echo "$claude_note" >&2
+        _branch_claude "" "$info" "$title" "$worktree" "$base" "$prompt" "$promptfile" "herdr"; return
+    fi
+    die "branch: can't tell which session to branch — run it inside a bb or herdr session, or pass --from <session>.
+   (A current tmux session isn't auto-detected; branch it by name with --from.)"
 }
 
 case "${1:-}" in
