@@ -207,6 +207,17 @@ tmux_whoami() {
     [[ "$s" == *"${EM}"* ]] && _tmux_title "$s" || printf '%s' "$s"
 }
 
+tmux_rename() {   # TMUX_SESSION_NAME NEW_TITLE — registry-free rename via tmux rename-session
+    local old="$1" title="$2" pre new agent
+    pre="${old%%${EM}*}"
+    new="${pre}${EM}${title}"
+    tmux rename-session -t "=$old" "$new" || die "rename: 'tmux rename-session' failed"
+    agent=$(_tmux_agent_of "$old" 2>/dev/null || true)
+    [[ "$agent" == claude ]] && \
+        echo "rename: the tmux session is renamed; a Claude RC chat (if any) keeps its old name — RC relaunch is herdr-only" >&2
+    return 0
+}
+
 tmux_self_close() {
     local self pids
     self=$(tmux display-message -p '#{session_name}' 2>/dev/null)

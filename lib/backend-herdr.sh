@@ -288,6 +288,59 @@ herdr_reconnect() {   # <target> — disconnect the stale RC chat, relaunch unde
     fi
 }
 
+# Patch the title field of the registry entry matching KEY (or, failing that, PANE).
+# herdr keys can be the pane or the slug, and resolve hands back the live name — so
+# match on either, never assume KEY is the stored key. Prints "1" if an entry was
+# patched, nothing if the live session isn't in our registry (best-effort: a
+# bracketed / externally-spawned session has no entry to patch, which is fine).
+_herdr_set_title() {   # KEY PANE TITLE
+    python3 -I - "$REGISTRY" "$1" "$2" "$3" <<'PY'
+import json,os,sys,tempfile
+rp,key,pane,title=sys.argv[1],sys.argv[2],sys.argv[3],sys.argv[4]
+reg=json.load(open(rp)) if os.path.exists(rp) else {}
+k=key if key in reg and reg[key].get("backend")!="bb" else \
+  next((k for k,v in reg.items() if v.get("backend")!="bb" and v.get("pane")==pane and pane),None)
+if not k:
+    sys.exit(0)   # live but unregistered — nothing to patch
+reg[k]["title"]=title
+fd,tmp=tempfile.mkstemp(dir=os.path.dirname(rp) or ".")
+with os.fdopen(fd,"w") as f: json.dump(reg,f,ensure_ascii=False,indent=2)
+os.chmod(tmp,0o600); os.replace(tmp,rp)
+print("1")
+PY
+}
+
+herdr_rename() {   # KEY NEW_TITLE RELAUNCH(0/1)
+    local key="$1" title="$2" relaunch="$3"
+    local info pane name agent registered
+    info=$(_hh recon-of "$key") || die "rename: no herdr session '$key'"
+    IFS=$'\t' read -r pane name agent _u _st _ot <<< "$info"
+    registered=$(_herdr_set_title "$key" "$pane" "$title")
+    # Refuse sessions we didn't spawn (bracketed in ls) — same stance as `move`.
+    # They may be externally owned (e.g. zavod factory workers); don't touch their
+    # herdr agent name or relaunch them.
+    [[ -n "$registered" ]] || die "rename: '$key' is not a session we track (bracketed in ls) — refusing to rename it"
+    if [[ "$agent" == claude ]]; then
+        if (( relaunch )); then
+            # The live RC chat name is baked into the --remote-control launch flag,
+            # so the only way to actually rename the phone chat is to relaunch.
+            # reconnect reads the (now-updated) title from the registry and only
+            # touches idle sessions.
+            herdr_reconnect "$key"
+        else
+            echo "rename: registry title updated, but the live RC chat still shows the old name"
+            echo "        (it is fixed in the launch flag). Apply it to the phone chat:"
+            echo "          $PROG reconnect '$key'      # or re-run rename without --no-relaunch"
+        fi
+    else
+        # No Remote Control (codex, generic): the title comes from the registry (or
+        # the herdr agent name when unregistered), so renaming the herdr agent makes
+        # the change live either way.
+        local newslug; newslug=$(_hh slug "$title")
+        [[ -n "$pane" && -n "$newslug" ]] && _H agent rename "$pane" "$newslug" >/dev/null 2>&1 || true
+    fi
+}
+
 herdr_reconnect_all() {
     local k ent agent any=0
     while IFS= read -r k; do

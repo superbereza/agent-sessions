@@ -269,6 +269,22 @@ bb_refresh() {   # ID — bb has no Remote Control; print the thread's bb UI URL
     [[ -n "$base" ]] || base="http://127.0.0.1:38886"
     printf 'URL:      %s   (bb thread %s — open in the bb UI)\n' "$base" "$id"
 }
+bb_rename() {   # TID NEW_TITLE — rename the bb thread + rekey the registry (key = full title)
+    local tid="$1" title="$2" old_key
+    old_key=$(python3 -I - "$REGISTRY" "$tid" <<'PY'
+import json,os,sys
+reg=json.load(open(sys.argv[1])) if os.path.exists(sys.argv[1]) else {}
+tid=sys.argv[2]
+for k,v in reg.items():
+    if v.get("backend")=="bb" and v.get("thread_id")==tid: print(k); break
+PY
+)
+    [[ -n "$old_key" ]] || die "rename: bb thread $tid is not in the registry"
+    bb thread update "$tid" --title "$title" >/dev/null 2>&1 \
+        || die "rename: 'bb thread update' failed (is bb running?)"
+    _reg_rekey "$old_key" "$title" "$title" || die "rename: registry rekey failed"
+}
+
 # Registry entry for a thread_id -> "title\tcwd\tproject_id\tprovider" (bb only).
 _bb_reg_by_tid() {
     python3 -I - "$REGISTRY" "$1" <<'PY'

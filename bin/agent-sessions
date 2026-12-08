@@ -181,6 +181,8 @@ Usage:
                                          Fork a session (carries its history) into a NEW registered chat; original keeps running.
                                          Default source: the CURRENT session. --worktree: fork into a fresh git worktree.
                                          bb (bb thread fork) and claude on herdr/tmux (claude --resume --fork-session)
+  $PROG rename <session> <new-name> [--no-relaunch]   Rename a session's title (bb: instant; herdr claude:
+                                         relaunches to rename the live RC chat unless --no-relaunch; tmux: rename-session)
   $PROG self-close                       From INSIDE a session: deregister from claude-keep, close itself
   $PROG refresh <session>                Claude: re-issue /remote-control for a fresh URL (same chat)
   $PROG reconnect <session> | --all      Claude: release the stale RC chat + relaunch → FRESH named
@@ -411,6 +413,24 @@ if not u:
 print("\t".join([u,cwd,t,a,p.get("model","") or "",p.get("effort","") or "",p.get("permission_mode","") or ""]))
 PY
     fi
+}
+
+# OLD_KEY NEW_KEY NEW_TITLE — rekey a registry entry and set its title field
+# (atomic, mode 0600). Fails if NEW_KEY already exists and differs from OLD_KEY.
+_reg_rekey() {
+    python3 -I - "$REGISTRY" "$1" "$2" "$3" <<'PY'
+import json,os,sys,tempfile
+rp,old,new,title=sys.argv[1],sys.argv[2],sys.argv[3],sys.argv[4]
+reg=json.load(open(rp)) if os.path.exists(rp) else {}
+if old not in reg:
+    sys.stderr.write("rename: '%s' not in registry\n"%old); sys.exit(1)
+if new!=old and new in reg:
+    sys.stderr.write("rename: a session keyed '%s' already exists\n"%new); sys.exit(1)
+ent=reg.pop(old); ent["title"]=title; reg[new]=ent
+fd,tmp=tempfile.mkstemp(dir=os.path.dirname(rp) or ".")
+with os.fdopen(fd,"w") as f: json.dump(reg,f,ensure_ascii=False,indent=2)
+os.chmod(tmp,0o600); os.replace(tmp,rp)
+PY
 }
 
 # move a session between backends: the session's identity is its Claude uuid
@@ -697,6 +717,39 @@ cmd_branch() {
    (A current tmux session isn't auto-detected; branch it by name with --from.)"
 }
 
+# rename a session: change its title on whatever backend it lives on.
+#   bb    -> bb thread update --title + registry rekey (instant, full)
+#   herdr -> registry title patch; for claude the live RC chat name is baked into
+#            the launch flag, so by default we relaunch (reconnect) to apply it
+#            (skipped if the session is busy). --no-relaunch = metadata only.
+#   tmux  -> tmux rename-session (registry-free; an RC chat name, if any, is unchanged)
+cmd_rename() {
+    local relaunch=1 args=()
+    while (( $# )); do
+        case "$1" in
+            --no-relaunch) relaunch=0 ;;
+            --relaunch)    relaunch=1 ;;
+            --agent)       OPT_agent="${2:-}"; shift ;;
+            -*)            die "rename: unknown flag '$1'" ;;
+            *)             args+=("$1") ;;
+        esac
+        shift
+    done
+    local query="${args[0]:-}" newname="${args[1]:-}"
+    [[ -n "$query" && -n "$newname" ]] || die "usage: $PROG rename <session> <new-name> [--no-relaunch]"
+    local rc=0; resolve_any "$query" || rc=$?
+    (( rc == 2 )) && exit 2
+    (( rc == 0 )) || exit 1
+    local title; title=$(make_title "$newname" "")
+    case "$R_BACKEND" in
+        bb)    bb_rename "$R_ID" "$title" ;;
+        herdr) herdr_rename "$R_ID" "$title" "$relaunch" ;;
+        tmux)  tmux_rename "$R_ID" "$title" ;;
+        *)     die "rename: unsupported backend '$R_BACKEND'" ;;
+    esac
+    echo "RENAMED: $query → $title"
+}
+
 case "${1:-}" in
     -h|--help|help) usage ;;
     -V|--version|version) cmd_version ;;
@@ -708,11 +761,12 @@ case "${1:-}" in
     refresh)    shift; cmd_refresh "$@" ;;
     move)       shift; cmd_move "$@" ;;
     branch)     shift; cmd_branch "$@" ;;
+    rename)     shift; cmd_rename "$@" ;;
     send)       shift; cmd_send "$@" ;;
     self-close) cmd_self_close ;;
     heal)       shift; cmd_heal "$@" ;;
     reconnect)  shift; cmd_reconnect "$@" ;;
     config)     shift; cmd_config "$@" ;;
     *)          die "unknown command '$1'. To spawn a session: $PROG spawn <path> [name].
-   Subcommands: spawn · ls · send · kill · move · branch · refresh · reconnect · self-close · heal · agents · config · version · help" ;;
+   Subcommands: spawn · ls · send · kill · move · branch · rename · refresh · reconnect · self-close · heal · agents · config · version · help" ;;
 esac
