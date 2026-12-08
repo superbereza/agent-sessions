@@ -69,6 +69,13 @@ agent_claude_args() {
     # /remote-control slash only opens the management dialog and ignores the name).
     AGENT_ARGS+=(--remote-control "$title")
     [[ -n "$OPT_resume" ]] && AGENT_ARGS+=(--resume "$OPT_resume")
+    # Branch: fork the resumed conversation into a NEW session id. --session-id
+    # pins that id (verified: claude honours it), so the fork is known up front
+    # and can be registered immediately.
+    if [[ -n "${OPT_fork:-}" && -n "$OPT_resume" ]]; then
+        AGENT_ARGS+=(--fork-session)
+        [[ -n "${OPT_session_id:-}" ]] && AGENT_ARGS+=(--session-id "$OPT_session_id")
+    fi
     [[ -n "$model" ]] && AGENT_ARGS+=(--model "$model")
     [[ -n "$effort" ]] && AGENT_ARGS+=(--effort "$effort")
     _split_into AGENT_ARGS "$(agcfg extra_args)"

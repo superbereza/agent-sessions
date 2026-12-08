@@ -23,9 +23,9 @@ session.
   a new thread. This is the carrier — a plain `spawn` + a context seed does NOT
   carry the conversation (the seed is only a branch rule). So branch is a thin,
   **registering** wrapper over `bb thread fork`.
-- (future) **claude on tmux/herdr**: `claude --resume <uuid> --fork-session`
-  creates a new session id with a copied transcript. Not in v1 — it needs
-  `--fork-session` plumbed through `spawn`. See Non-goals.
+- **claude on tmux/herdr** (added v1.6.0): `claude --resume <uuid> --fork-session
+  --session-id <newid>` copies the transcript into a new, pre-chosen session id.
+  See the v1.6.0 update section below.
 
 The original session is never touched: fork reads a snapshot; the original keeps
 running. "Return to the original" = just stay in it (no resume needed), unlike
@@ -81,11 +81,30 @@ agent-sessions branch [<title>] [--from <session>] [--worktree] [--base <branch>
   the only thing that carries history for a bb thread.
 - **spawn + context seed** (rejected) — loses the parent conversation.
 
-## Non-goals (v1)
+## Update (v1.6.0, 2026-12-08) — claude herdr/tmux branching added
 
-- tmux/herdr `claude --fork-session` branching — follow-up (needs `--fork-session`
-  threaded through `spawn`/the claude launch). v1 errors clearly for non-bb
-  sources, pointing at this.
+The "future" item above is now implemented. A **claude** session on **herdr or
+tmux** branches via `claude --resume <uuid> --fork-session --session-id <newid>`:
+`--fork-session`/`--session-id` are threaded through `lib/agents.sh`
+(`agent_claude_args`, behind `OPT_fork`/`OPT_session_id`), and the new id is
+pre-generated (`uuid4`) so the fork is registered immediately — verified
+empirically that claude honours the given `--session-id` and writes `<newid>.jsonl`
+with a copy of the transcript, leaving the source `.jsonl` intact.
+
+- Resolution: `cmd_branch` resolves the source via `resolve_any`; a bb source →
+  `bb_branch`, a claude source → `_branch_claude` (reads source params via
+  `_move_info`, computes the target cwd — a new worktree via `_make_worktree` or the
+  source cwd — then `cmd_spawn`). Current-session default: `$BB_THREAD_ID` → bb, else
+  `$HERDR_PANE_ID` → herdr; a current tmux session errors, pointing at `--from`.
+- Backend is forced to the **source's** backend (NOT `pick_backend` auto — inside a
+  bb session that would pick bb, which can't host a claude `--fork-session`).
+- `--seed`/`--at` stay bb-only (no equivalent in the claude fork — it carries the
+  whole transcript to the tip); they are silently ignored for a claude source.
+- `auto`/`none` model/effort placeholders are stripped before the claude launch
+  (as `move` does), so the fork doesn't get a bogus `--model auto`.
+
+## Non-goals
+
 - codex branching (no fork primitive) — error.
 - Cross-backend branch (fork a bb thread into tmux, etc.) — `move` territory; not here.
 
