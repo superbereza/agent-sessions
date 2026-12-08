@@ -28,6 +28,7 @@ the user reaches them through herdr (`herdr agent attach <name>`, herdr's web UI
 | `agent-sessions kill <session>` / `kill --all` | Close; processes are made sure to be gone. `--all` on herdr touches only sessions agent-sessions spawned |
 | `agent-sessions move <session> --to bb\|herdr\|tmux` | Re-adopt the session on another backend (stops it on the source, resumes it on the target; never destructive) |
 | `agent-sessions branch [title] [--from <s>] [--worktree [--base B]] [--seed T\|--seed-file F] [--prompt T\|--prompt-file F] [--at SEQ]` | **Fork** a conversation into a NEW registered session that carries its history; the original keeps running, untouched. Default source: the **current** session. bb + claude on herdr/tmux (see below) |
+| `agent-sessions rename <session> <new-name> [--no-relaunch]` | Rename a session's title. **bb**: instant (`bb thread update` + registry). **herdr claude**: the live RC chat name is baked into the launch flag, so by default it **relaunches** (reconnect) to apply the new name — skipped if the session is busy; `--no-relaunch` = metadata only. **herdr codex/other** & **tmux**: instant. Only sessions we track (not bracketed in `ls`) |
 | `agent-sessions self-close` | From **inside** a session: deregister from claude-keep, close itself |
 | `agent-sessions refresh <session>` | Claude: re-issue `/remote-control` for a fresh URL (**same** chat) |
 | `agent-sessions reconnect <session>` / `reconnect --all` | Claude: release the stale RC chat + relaunch → a **fresh, correctly-named** chat under the **current** claude.ai account. Use after an account/org switch, or when a session's RC chat kept a wrong/auto name |
@@ -148,6 +149,30 @@ orphan in tmux, pinning RAM). Never the app's "end chat" — that leaves the pro
   ```
   Known first-run dialogs: Claude "Resume session?" → pick the full resume; Codex "1 hook needs
   review" (herdr's hook, once after `herdr integration install codex`) → `t` to trust, then `esc`.
+
+## Renaming a session — `rename`
+
+`agent-sessions rename <session> <new-name> [--no-relaunch]` changes a session's title on
+whatever backend it lives on. `<new-name>` follows the same rule as a spawn name: `rc_prefix`
+is prepended unless the name contains `/`.
+
+- **bb** — `bb thread update --title` + a registry rekey. Instant and complete: the new title
+  shows in the bb UI right away.
+- **herdr codex / other agents, and tmux** — instant: the title comes from the registry (codex)
+  or the tmux session name, so the rename lands immediately; the herdr attach-name is updated too.
+- **herdr claude** — the live Remote Control chat's name is **fixed in the `--remote-control`
+  launch flag**, so it can only change by relaunching. By **default `rename` relaunches**
+  (same machinery as `reconnect`) to give the phone chat its new name — but only if the session
+  is **idle** (a busy one is left running and skipped with a note). Pass **`--no-relaunch`** to
+  just stage the new title in the registry and leave the live chat alone (apply it later with
+  `reconnect`).
+- Only sessions **we track** (in the registry, not bracketed in `ls`) can be renamed — an
+  externally-spawned pane is refused, like `move` refuses it.
+
+```bash
+agent-sessions rename dev-serv-in/old-name new-name            # herdr claude: relaunches if idle
+agent-sessions rename old-name new-name --no-relaunch          # herdr claude: stage only, keep live chat
+```
 
 ## Remote Control: account switches & renaming (`reconnect`)
 

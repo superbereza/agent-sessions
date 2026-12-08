@@ -22,6 +22,7 @@ agent-sessions send [--raw] <session> <text…>  # message a LIVE session (from/
 agent-sessions kill <session> | --all          # close (processes included)
 agent-sessions move <session> --to bb|herdr|tmux [--keep-rc]  # re-adopt elsewhere; carries model; clean-disconnects the RC chat (--keep-rc = leave it ghosting)
 agent-sessions branch [title] [--from <s>] [--worktree [--base B]] [--seed T|--prompt T]  # fork a conversation (carries history) into a NEW registered chat; original untouched (bb + claude herdr/tmux)
+agent-sessions rename <session> <new-name> [--no-relaunch]  # rename a session's title (bb: instant; herdr claude: relaunches to rename the live RC chat unless --no-relaunch; herdr codex/tmux: instant)
 agent-sessions move --self --to bb|herdr|tmux [name] [--keep-rc]  # move the CURRENT session (detached mover — runs off-pane)
 agent-sessions self-close                      # from INSIDE a session: deregister from claude-keep + close itself
 agent-sessions refresh <session>               # Claude: fresh Remote Control URL (same chat)
