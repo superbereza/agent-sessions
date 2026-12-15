@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# CLI tests for `agent-sessions teleport … localhost`. Runs under a temp HOME.
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CLI="$REPO/bin/agent-sessions"
+FAILS=0
+ok()   { echo "ok   - $1"; }
+fail() { echo "FAIL - $1"; FAILS=$((FAILS+1)); }
+check() { local name="$1"; shift; if "$@"; then ok "$name"; else fail "$name"; fi; }
+
+export HOME; HOME=$(mktemp -d); trap 'rm -rf "$HOME"' EXIT
+mkdir -p "$HOME/.config"
+P="$HOME/.claude/projects"
+OLD=11111111-2222-3333-4444-555555555555
+
+seed() { # seed <enc> <uuid> <cwd>
+    mkdir -p "$P/$1"
+    {
+        printf '{"type":"bridge-session","sessionId":"%s","bridgeSessionId":"br_1"}\n' "$2"
+        printf '{"type":"user","sessionId":"%s","cwd":"%s","message":{"content":"hi"}}\n' "$2" "$3"
+    } > "$P/$1/$2.jsonl"
+}
+
+# 1. clone relocate
+seed -tmp-src "$OLD" /tmp/src
+mkdir -p "$P/-tmp-src/memory"; echo new > "$P/-tmp-src/memory/new.md"
+out=$("$CLI" teleport "$OLD" localhost --target-cwd /tmp/dst --clone 2>&1); rc=$?
+files=$(ls "$P/-tmp-dst"/*.jsonl 2>/dev/null)
+check "clone: exit 0" test $rc -eq 0
+check "clone: exactly one new file" test "$(ls "$P/-tmp-dst" 2>/dev/null | grep -c jsonl)" -eq 1
+check "clone: new uuid name" test -n "$files" -a "$(basename "$files")" != "$OLD.jsonl"
+check "clone: bridge stripped" bash -c '! grep -q "bridge" "$1"' _ "$files"
+check "clone: old uuid absent" bash -c '! grep -q "$2" "$1"' _ "$files" "$OLD"
+check "clone: memory copied when target has none" test -f "$P/-tmp-dst/memory/new.md"
+
+# 2. migrate
+out=$("$CLI" teleport "$OLD" localhost --target-cwd /tmp/dst2 --migrate 2>&1)
+check "migrate: same uuid file" test -f "$P/-tmp-dst2/$OLD.jsonl"
+check "migrate: byte-identical" cmp -s "$P/-tmp-src/$OLD.jsonl" "$P/-tmp-dst2/$OLD.jsonl"
+
+# 3. worktree guard
+WU=aaaaaaaa-2222-3333-4444-555555555555
+seed -x--claude-worktrees-w "$WU" /x/.claude/worktrees/w
+err=$("$CLI" teleport "$WU" localhost --target-cwd /tmp/wt --migrate 2>&1); rc=$?
+check "worktree: refused" test $rc -ne 0
+check "worktree: mentions exit-worktree" bash -c 'grep -q exit-worktree <<<"$1"' _ "$err"
+check "worktree: nothing copied" test ! -e "$P/-tmp-wt/$WU.jsonl"
+"$CLI" teleport "$WU" localhost --target-cwd /tmp/wt --migrate --allow-worktree >/dev/null 2>&1; rc=$?
+check "worktree: --allow-worktree proceeds" test $rc -eq 0 -a -f "$P/-tmp-wt/$WU.jsonl"
+
+# 4. memory not clobbered
+mkdir -p "$P/-tmp-keep/memory"; echo keep > "$P/-tmp-keep/memory/keep.md"
+echo SRC > "$P/-tmp-src/memory/keep.md"
+"$CLI" teleport "$OLD" localhost --target-cwd /tmp/keep --clone >/dev/null 2>&1
+check "memory: keep.md untouched" test "$(cat "$P/-tmp-keep/memory/keep.md")" = keep
+check "memory: new.md not injected" test ! -e "$P/-tmp-keep/memory/new.md"
+
+# 5. dry-run
+out=$("$CLI" teleport "$OLD" localhost --target-cwd /tmp/dry --clone --dry-run 2>&1); rc=$?
+check "dry-run: exit 0" test $rc -eq 0
+check "dry-run: prints plan" bash -c 'grep -qi "plan" <<<"$1"' _ "$out"
+check "dry-run: copies nothing" test ! -e "$P/-tmp-dry"
+
+echo; [[ $FAILS -eq 0 ]] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }

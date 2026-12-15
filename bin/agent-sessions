@@ -21,6 +21,7 @@ done
 SCRIPT_ROOT=$(cd -P "$(dirname "$_src")/.." && pwd)
 
 die() { echo "$PROG: $*" >&2; exit 1; }
+warn() { echo "$PROG: warning: $*" >&2; }
 
 cmd_version() {
     local v="unknown"; [[ -f "$SCRIPT_ROOT/VERSION" ]] && v=$(cat "$SCRIPT_ROOT/VERSION")
@@ -181,6 +182,8 @@ Usage:
                                          Fork a session (carries its history) into a NEW registered chat; original keeps running.
                                          Default source: the CURRENT session. --worktree: fork into a fresh git worktree.
                                          bb (bb thread fork) and claude on herdr/tmux (claude --resume --fork-session)
+  $PROG teleport <session|uuid> <host|localhost> [--clone|--migrate] [--target-cwd P] [--allow-worktree] [--dry-run]
+                                         Relocate a Claude chat (transcript + project memory) to another cwd/machine (localhost only so far)
   $PROG rename <session> <new-name> [--no-relaunch]   Rename a session's title (bb: instant; herdr claude:
                                          relaunches to rename the live RC chat unless --no-relaunch; tmux: rename-session)
   $PROG self-close                       From INSIDE a session: deregister from claude-keep, close itself
@@ -580,6 +583,8 @@ source "$SCRIPT_ROOT/lib/backend-herdr.sh"
 source "$SCRIPT_ROOT/lib/backend-bb.sh"
 # shellcheck source=../lib/autoresolve.sh
 source "$SCRIPT_ROOT/lib/autoresolve.sh"
+# shellcheck source=../lib/teleport.sh
+source "$SCRIPT_ROOT/lib/teleport.sh"
 
 # Create a git worktree off SRCCWD's repo on a new branch named after the title;
 # print its path. Used by `branch --worktree` for claude (bb does its own).
@@ -761,6 +766,7 @@ case "${1:-}" in
     refresh)    shift; cmd_refresh "$@" ;;
     move)       shift; cmd_move "$@" ;;
     branch)     shift; cmd_branch "$@" ;;
+    teleport)   shift; cmd_teleport "$@" ;;
     rename)     shift; cmd_rename "$@" ;;
     send)       shift; cmd_send "$@" ;;
     self-close) cmd_self_close ;;
@@ -768,5 +774,5 @@ case "${1:-}" in
     reconnect)  shift; cmd_reconnect "$@" ;;
     config)     shift; cmd_config "$@" ;;
     *)          die "unknown command '$1'. To spawn a session: $PROG spawn <path> [name].
-   Subcommands: spawn · ls · send · kill · move · branch · rename · refresh · reconnect · self-close · heal · agents · config · version · help" ;;
+   Subcommands: spawn · ls · send · kill · move · branch · teleport · rename · refresh · reconnect · self-close · heal · agents · config · version · help" ;;
 esac
