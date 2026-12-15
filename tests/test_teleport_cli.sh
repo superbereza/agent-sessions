@@ -60,4 +60,20 @@ check "dry-run: exit 0" test $rc -eq 0
 check "dry-run: prints plan" bash -c 'grep -qi "plan" <<<"$1"' _ "$out"
 check "dry-run: copies nothing" test ! -e "$P/-tmp-dry"
 
+# 6. existing target transcript: refuse, dry-run reports, --force overwrites
+"$CLI" teleport "$OLD" localhost --target-cwd /tmp/dst2 --migrate >/dev/null 2>&1; rc=$?
+check "exists: migrate onto existing refused" test $rc -ne 0
+echo MARK >> "$P/-tmp-dst2/$OLD.jsonl"
+"$CLI" teleport "$OLD" localhost --target-cwd /tmp/dst2 --migrate >/dev/null 2>&1
+check "exists: refused leaves target intact" grep -q MARK "$P/-tmp-dst2/$OLD.jsonl"
+out=$("$CLI" teleport "$OLD" localhost --target-cwd /tmp/dst2 --migrate --dry-run 2>&1)
+check "exists: dry-run says would refuse" bash -c 'grep -q "would refuse" <<<"$1"' _ "$out"
+"$CLI" teleport "$OLD" localhost --target-cwd /tmp/dst2 --migrate --force >/dev/null 2>&1; rc=$?
+check "exists: --force overwrites" test $rc -eq 0 && ! grep -q MARK "$P/-tmp-dst2/$OLD.jsonl"
+
+# 7. relative target-cwd rejected
+err=$("$CLI" teleport "$OLD" localhost --target-cwd rel/dir --clone 2>&1); rc=$?
+check "relative target-cwd rejected" test $rc -ne 0
+check "relative target-cwd mentions absolute" bash -c 'grep -q absolute <<<"$1"' _ "$err"
+
 echo; [[ $FAILS -eq 0 ]] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }

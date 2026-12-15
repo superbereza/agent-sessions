@@ -19,7 +19,7 @@ _tp_live_cwd() {
 
 cmd_teleport() {
     local query="" target="" to=auto mode=clone tcwd="" note="" rc_on=1 allow_wt=0
-    local model="" effort="" name="" dry=0 a
+    local model="" effort="" name="" dry=0 force=0 a
     local -a pos=()
     while [[ $# -gt 0 ]]; do
         a="$1"
@@ -35,6 +35,7 @@ cmd_teleport() {
             --effort)    [[ -n "${2:-}" ]] || die "teleport: --effort requires a value"; effort="$2"; shift 2 ;;
             --name)      [[ -n "${2:-}" ]] || die "teleport: --name requires a title"; name="$2"; shift 2 ;;
             --dry-run)   dry=1; shift ;;
+            --force)     force=1; shift ;;
             -*)          die "teleport: unknown flag '$a'" ;;
             *)           pos+=("$a"); shift ;;
         esac
@@ -64,6 +65,7 @@ cmd_teleport() {
     fi
 
     # --- target cwd: explicit, else rebase /Users/<u> -> /home/<u>, else same as source
+    [[ -z "$tcwd" || "$tcwd" == /* ]] || die "teleport: --target-cwd must be an absolute path (got '$tcwd')"
     local tgt_cwd="$tcwd"
     if [[ -z "$tgt_cwd" ]]; then
         tgt_cwd="$src_cwd"
@@ -75,6 +77,16 @@ cmd_teleport() {
     local new_uuid="$uuid" tgt_jsonl mem_action
     [[ "$mode" == clone ]] && new_uuid=$(python3 -c 'import uuid;print(uuid.uuid4())')
     tgt_jsonl="$tgt_dir/$new_uuid.jsonl"
+    # Same uuid in several project dirs: if the first match is the target itself, use another as the source.
+    if [[ "$src_jsonl" == "$tgt_jsonl" ]]; then
+        local alt; alt=$(ls -1 "$projects"/*/"$uuid".jsonl 2>/dev/null | grep -vxF "$tgt_jsonl" | head -1)
+        [[ -n "$alt" ]] && { src_jsonl="$alt"; src_dir=$(dirname "$alt"); }
+    fi
+    local exists_action=""
+    if [[ -e "$tgt_jsonl" && "$src_jsonl" != "$tgt_jsonl" ]]; then
+        if (( force )); then exists_action="would overwrite existing $tgt_jsonl (--force)"
+        else exists_action="would refuse: $tgt_jsonl already exists (use --force to overwrite)"; fi
+    fi
     if [[ ! -d "$src_dir/memory" ]]; then mem_action="none (source has no memory/)"
     elif [[ "$src_dir" == "$tgt_dir" ]]; then mem_action="skip (same project dir)"
     elif [[ -e "$tgt_dir/memory" ]]; then mem_action="skip (target already has memory/ — not overwritten)"
@@ -89,12 +101,16 @@ teleport plan (dry-run, nothing copied)
   transcript:  $tgt_jsonl
   uuid:        $uuid -> $new_uuid
   memory:      $mem_action
+  existing:    ${exists_action:-none}
   landing:     localhost: no spawn
 PLAN
         return 0
     fi
 
     # --- stage + copy
+    if [[ -n "$exists_action" && $force -eq 0 ]]; then
+        die "teleport: target transcript already exists: $tgt_jsonl (refusing to overwrite; pass --force)"
+    fi
     mkdir -p "$tgt_dir"
     if [[ "$mode" == clone ]]; then
         _TP_PY rewrite-clone "$src_jsonl" "$uuid" "$new_uuid" > "$tgt_jsonl.tmp" \
