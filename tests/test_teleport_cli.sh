@@ -149,4 +149,7 @@ out=$("$CLI" teleport config-delta nonexistent-host.invalid 2>&1); rc=$?
 check "config-delta: dispatched, fails cleanly on unreachable host" bash -c '[[ $1 -ne 0 ]] && grep -q "couldn.t read target config" <<<"$2"' _ $rc "$out"
 rm -rf "$GR"
 
+# 10. help text no longer says localhost-only
+check "help: not localhost-only" bash -c '! "$1" help 2>&1 | grep -q "localhost only"' _ "$CLI"
+
 echo; [[ $FAILS -eq 0 ]] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }

@@ -182,8 +182,8 @@ Usage:
                                          Fork a session (carries its history) into a NEW registered chat; original keeps running.
                                          Default source: the CURRENT session. --worktree: fork into a fresh git worktree.
                                          bb (bb thread fork) and claude on herdr/tmux (claude --resume --fork-session)
-  $PROG teleport <session|uuid> <host|localhost> [--clone|--migrate] [--target-cwd P] [--allow-worktree] [--dry-run]
-                                         Relocate a Claude chat (transcript + project memory) to another cwd/machine (localhost only so far)
+  $PROG teleport <session|uuid> <host|localhost> [--to auto|bb|herdr|tmux] [--clone|--migrate] [--target-cwd P] [--note T] [--name T] [--dry-run] …
+                                         Relocate a Claude chat (transcript + project memory) to another cwd or machine (ssh + adopt via spawn --resume); see the AGENTS.md cheat sheet for all flags
   $PROG rename <session> <new-name> [--no-relaunch]   Rename a session's title (bb: instant; herdr claude:
                                          relaunches to rename the live RC chat unless --no-relaunch; tmux: rename-session)
   $PROG self-close                       From INSIDE a session: deregister from claude-keep, close itself

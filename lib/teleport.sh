@@ -125,7 +125,8 @@ PLAN
     local miss; miss=$(ssh "$host" "$probe" 2>&1) || die "teleport: ssh to $host failed: $miss"
     miss=$(grep '^MISSING:' <<<"$miss" | sed 's/MISSING://' | tr '\n' ' ')
     [[ -z "$miss" ]] || die "teleport: target $host is missing: $miss— install them there first"
-    local stage; stage=$(mktemp -d); trap 'rm -rf "$stage"' RETURN
+    local stage; stage=$(mktemp -d); _TP_STAGE="$stage"
+    trap 'rm -rf "${_TP_STAGE:-}"' EXIT RETURN   # EXIT too: die aborts the shell without firing RETURN
     if [[ "$mode" == clone ]]; then
         _TP_PY rewrite-clone "$src_jsonl" "$uuid" "$new_uuid" > "$stage/$new_uuid.jsonl" || die "teleport: clone rewrite failed"
     else cp -p "$src_jsonl" "$stage/$new_uuid.jsonl"; fi
