@@ -22,13 +22,18 @@ _tp_live_cwd() {
 # uuid src_cwd note rc_on model effort name dry force projects.
 _tp_remote() {
     local host="$target" hname="${target##*@}" tenc new_uuid="$uuid"
+    local q; q=$(printf %q "$tgt_cwd")
+    if (( ! dry )); then   # resolve symlinks ON THE TARGET before encoding (fallback: path as given)
+        local rcwd; rcwd=$(ssh "$host" "cd $q 2>/dev/null && pwd -P || echo $q") && [[ "$rcwd" == /* ]] && tgt_cwd="$rcwd"
+    fi
     tenc=$(_TP_PY encode-cwd "$tgt_cwd")
     [[ "$mode" == clone ]] && new_uuid=$(python3 -c 'import uuid;print(uuid.uuid4())')
     local rdir="~/.claude/projects/$tenc" rjsonl="~/.claude/projects/$tenc/$new_uuid.jsonl"
     local lname="${name:-$hname/$(basename "$tgt_cwd")}"
     local m="$model"; [[ -n "$m" ]] || m=$(_TP_PY detect-model "$src_jsonl")
     local self=0; [[ "${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-}}" == "$uuid" ]] && self=1
-    local e=""; if (( self )) || [[ -n "$effort" ]]; then e="$effort"; fi
+    local e="$effort"
+    [[ -z "$e" ]] && (( self )) && e="${CLAUDE_EFFORT:-}"   # carry the live effort only when teleporting self
     local srcm; srcm=$(uname -n)
     local brief_remote="/tmp/teleport-brief-$new_uuid.md"
     local spawn="agent-sessions spawn $(printf '%q %q' "$tgt_cwd" "$lname") --backend $(printf '%q' "$to") --agent claude --resume $new_uuid"
@@ -51,6 +56,7 @@ teleport plan (dry-run, nothing shipped)
   source:      $src_jsonl  (cwd $src_cwd)
   target:      $host   (cwd $tgt_cwd)
   uuid:        $uuid -> $new_uuid
+  resolve:     ssh $host 'cd $q && pwd -P'  (symlinks resolved on the target at run time; encoded dir uses the result)
   probe:       ssh $host '<check agent-sessions, claude (known install paths), python3>'
   ssh $host 'mkdir -p $rdir'
   rsync -aP <staged $mode jsonl> $host:$rjsonl
@@ -140,7 +146,7 @@ cmd_teleport() {
         [[ "$tgt_cwd" == /Users/* ]] && tgt_cwd="/home/${tgt_cwd#/Users/}"
     fi
     if [[ "$target" != localhost ]]; then
-        _tp_remote   # uses this function's locals (dynamic scope); remote symlinks resolve on the target
+        _tp_remote   # uses this function's locals (dynamic scope); _tp_remote resolves symlinks over ssh (not in --dry-run)
         return $?
     fi
     [[ -d "$tgt_cwd" ]] && tgt_cwd=$(cd "$tgt_cwd" && pwd -P)   # resolve symlinks on the target

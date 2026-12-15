@@ -89,4 +89,14 @@ check "remote migrate: same uuid on spawn line" bash -c 'grep -q "resume $2" <<<
 out=$("$CLI" teleport "$OLD" h --target-cwd /srv/p --migrate --name "my chat" --to tmux --dry-run 2>&1)
 check "remote: --name/--to honoured" bash -c 'grep -q "my. chat --backend tmux" <<<"$1"' _ "$out"
 
+# 9. symlink resolve + self effort carry
+out=$("$CLI" teleport "$OLD" h --target-cwd /srv/link --migrate --dry-run 2>&1)
+check "remote: resolve step on target" bash -c 'grep -q "resolve: .*ssh h .cd /srv/link && pwd -P" <<<"$1"' _ "$out"
+out=$(CLAUDE_CODE_SESSION_ID=$OLD CLAUDE_EFFORT=high "$CLI" teleport "$OLD" h --target-cwd /srv/p --migrate --dry-run 2>&1)
+check "self: CLAUDE_EFFORT carried" bash -c 'grep -q -- "--effort high" <<<"$1"' _ "$out"
+out=$(CLAUDE_CODE_SESSION_ID=other CLAUDE_EFFORT=high "$CLI" teleport "$OLD" h --target-cwd /srv/p --migrate --dry-run 2>&1)
+check "non-self: effort omitted" bash -c '! grep -q -- "--effort" <<<"$1"' _ "$out"
+out=$(CLAUDE_CODE_SESSION_ID=$OLD CLAUDE_EFFORT=high "$CLI" teleport "$OLD" h --target-cwd /srv/p --effort low --migrate --dry-run 2>&1)
+check "self: explicit --effort wins" bash -c 'grep -q -- "--effort low" <<<"$1"' _ "$out"
+
 echo; [[ $FAILS -eq 0 ]] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }
