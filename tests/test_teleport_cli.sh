@@ -76,4 +76,17 @@ err=$("$CLI" teleport "$OLD" localhost --target-cwd rel/dir --clone 2>&1); rc=$?
 check "relative target-cwd rejected" test $rc -ne 0
 check "relative target-cwd mentions absolute" bash -c 'grep -q absolute <<<"$1"' _ "$err"
 
+# 8. remote dry-run
+out=$("$CLI" teleport "$OLD" localhost-fake --target-cwd /srv/proj --clone --dry-run 2>&1); rc=$?
+check "remote dry-run: exit 0" test $rc -eq 0
+check "remote: rsync line" bash -c 'grep -Eq "rsync -aP .* localhost-fake:~/.claude/projects/-srv-proj/[0-9a-f-]{36}\.jsonl" <<<"$1"' _ "$out"
+check "remote: spawn line + machine-prefixed name" bash -c 'grep -Eq "agent-sessions spawn /srv/proj localhost-fake/proj --backend auto --agent claude --resume [0-9a-f-]{36}" <<<"$1"' _ "$out"
+check "remote: clone uuid differs on spawn line" bash -c '! grep -q "resume $2" <<<"$1"' _ "$out" "$OLD"
+check "remote: probe described" bash -c 'grep -q "agent-sessions, claude" <<<"$1"' _ "$out"
+check "remote: ssh mkdir line" bash -c 'grep -q "mkdir -p ~/.claude/projects/-srv-proj" <<<"$1"' _ "$out"
+out=$("$CLI" teleport "$OLD" localhost-fake --target-cwd /srv/proj --migrate --dry-run 2>&1)
+check "remote migrate: same uuid on spawn line" bash -c 'grep -q "resume $2" <<<"$1"' _ "$out" "$OLD"
+out=$("$CLI" teleport "$OLD" h --target-cwd /srv/p --migrate --name "my chat" --to tmux --dry-run 2>&1)
+check "remote: --name/--to honoured" bash -c 'grep -q "my. chat --backend tmux" <<<"$1"' _ "$out"
+
 echo; [[ $FAILS -eq 0 ]] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }
