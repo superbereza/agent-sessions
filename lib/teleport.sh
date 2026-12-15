@@ -148,8 +148,154 @@ PLAN
     echo "landed as '$lname' on $host — briefing delivered as the spawn seed (not pane-verified)"
 }
 
+# teleport preflight <dir>...: SOURCE-side check before moving project files. Per project: git
+# state + important gitignored files -> recommend clone vs rsync. Informational (always exit 0).
+_tp_preflight() {
+    [[ $# -ge 1 ]] || die "usage: $PROG teleport preflight <project-dir> [<project-dir> ...]"
+    local junk='(^|/)(\.venv|venv|\.tox|node_modules|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.cache|\.DS_Store|\.idea|\.vscode|dist|build|out|target|\.next|\.nuxt|\.svelte-kit|coverage|\.coverage|htmlcov|.*\.egg-info|.*\.pyc|.*\.pyo|.*\.class|uv\.lock|\.gradle|\.terraform)(/|$)'
+    local dir
+    for dir in "$@"; do
+        printf '\n=== %s ===\n' "$dir"
+        if [[ ! -d "$dir/.git" ]]; then
+            echo "  not a git repo -> rsync if you want it on the target (can't git clone)"
+            continue
+        fi
+        (
+            cd "$dir" || exit 0
+            local dirty important ahead=0 up upnote=""
+            dirty=$(git status --porcelain 2>/dev/null)
+            important=$(git ls-files --others --ignored --exclude-standard 2>/dev/null | grep -vE "$junk" || true)
+            if up=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null); then
+                ahead=$(git rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0)
+            else
+                up="(none)"; upnote="no upstream branch - nothing to pull from on the target"
+            fi
+            [[ -n "$dirty" ]] && { echo "  UNCOMMITTED:"; echo "$dirty" | sed 's/^/      /'; }
+            (( ahead > 0 )) && echo "  UNPUSHED: $ahead commit(s) ahead of $up"
+            [[ -n "$upnote" ]] && echo "  NOTE: $upnote"
+            [[ -n "$important" ]] && { echo "  GITIGNORED (a git clone would NOT carry these):"; echo "$important" | sed 's/^/      /'; }
+            if [[ -n "$dirty" || -n "$important" || -n "$upnote" ]]; then
+                echo "  -> recommend: rsync - has local state a git clone would miss"
+            elif (( ahead > 0 )); then
+                echo "  -> recommend: push first, then clone/pull on target (or rsync the unpushed work)"
+            else
+                echo "  -> recommend: clone - clean & pushed; git clone/pull on the target is enough"
+            fi
+        )
+    done
+    printf '\nRun this on the SOURCE, before transfer: after landing, the resumed agent is on the\nTARGET and cannot inspect the source working tree.\n'
+}
+
+# teleport rsync <src> <dst> [--dry-run] [--delete] [--exclude-from F] [--yes]: size-gated project
+# copy. Over $RSYNC_CONFIRM_THRESHOLD_MB (default 200) aborts with a per-dir breakdown until --yes.
+# Excludes build noise; INCLUDES .git/ and .env*.
+_tp_rsync() {
+    local dry=0 del=0 force=0 xfrom="" a
+    local -a pos=()
+    while [[ $# -gt 0 ]]; do
+        a="$1"
+        case "$a" in
+            --dry-run) dry=1; shift ;;
+            --delete) del=1; shift ;;
+            --yes|-y) force=1; shift ;;
+            --exclude-from) [[ -n "${2:-}" ]] || die "teleport rsync: --exclude-from requires a file"; xfrom="$2"; shift 2 ;;
+            *) pos+=("$a"); shift ;;
+        esac
+    done
+    (( ${#pos[@]} == 2 )) || die "usage: $PROG teleport rsync <src> <dst> [--dry-run] [--delete] [--exclude-from <file>] [--yes]"
+    local src="${pos[0]}" dst="${pos[1]}"
+    local src_disp="${src%/}" dst_disp="${dst%/}"
+    [[ "$src" == */ ]] || src="$src/"
+    local -a ex=(--exclude .DS_Store --exclude __pycache__ --exclude '*.pyc' --exclude .pytest_cache
+        --exclude node_modules --exclude .venv --exclude venv --exclude dist --exclude build
+        --exclude .next --exclude .nuxt --exclude target --exclude out --exclude .turbo --exclude .parcel-cache)
+    if [[ -n "$xfrom" ]]; then
+        [[ -f "$xfrom" ]] || die "teleport rsync: exclude-from file not found: $xfrom"
+        ex+=(--exclude-from "$xfrom")
+    fi
+    if [[ "$src" != *:* && -f "${src%/}/.handoff-ignore" ]]; then
+        ex+=(--exclude-from "${src%/}/.handoff-ignore"); echo "Using ${src%/}/.handoff-ignore for additional excludes"
+    fi
+    echo ">>> Pre-flight"
+    echo "  Source:  $src_disp"
+    echo "  Target:  $dst_disp"
+    (( del )) && echo "  Mode:    --delete (target's extra files WILL be removed)"
+    (( dry )) && echo "  Mode:    --dry-run (no files written)"
+    if [[ "$src" != *:* && -d "$src" ]]; then
+        echo "  Size:    ~$(du -sh "$src" 2>/dev/null | cut -f1) (before excludes)"
+        local size_mb thr="${RSYNC_CONFIRM_THRESHOLD_MB:-200}"
+        size_mb=$(du -sm "$src" 2>/dev/null | cut -f1); size_mb=${size_mb:-0}
+        if (( size_mb > thr && !force && !dry )); then
+            echo
+            warn "size gate: ${size_mb} MB > ${thr} MB threshold. Per-dir breakdown:"
+            du -sh "${src%/}"/*/ 2>/dev/null | sort -rh | head -10 | sed 's/^/    /'
+            die "teleport rsync: large transfer blocked. Show the breakdown to the user and ask what to bring (often: git clone for tracked files + rsync only the needed gitignored dirs). Re-run with --yes once scope is confirmed."
+        fi
+        if (cd "$src" && git rev-parse --git-dir >/dev/null 2>&1); then
+            local dirty; dirty=$(cd "$src" && git status --porcelain 2>/dev/null | wc -l | tr -d ' ')
+            if (( dirty > 0 )); then warn "source has $dirty uncommitted file(s) - will be transferred as-is."
+            else echo "source git tree is clean."; fi
+        fi
+    fi
+    local -a opts=(-a -P --human-readable)
+    (( dry )) && opts+=(--dry-run)
+    (( del )) && opts+=(--delete)
+    echo ">>> rsync ${opts[*]} <excludes> $src_disp/ -> $dst_disp"
+    rsync "${opts[@]}" "${ex[@]}" "$src" "$dst" || die "teleport rsync: rsync failed"
+    if (( dry )); then echo "Dry-run complete. Re-run without --dry-run to apply."
+    else echo "Transfer complete. Recreate excluded artifacts on the target if needed (npm install, pip install)."; fi
+}
+
+# teleport config-delta <target-host>: read-only diff of this machine's ~/.claude/settings.json vs
+# the target's (over ssh): marketplaces, plugins, hooks, MCP; flags Mac-only plugins.
+_tp_config_delta() {
+    [[ $# -eq 1 ]] || die "usage: $PROG teleport config-delta <target-host>"
+    local target="$1" src tgt
+    src=$(cat "$HOME/.claude/settings.json" 2>/dev/null || echo '{}')
+    tgt=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$target" 'cat ~/.claude/settings.json 2>/dev/null || echo "{}"') \
+        || die "teleport config-delta: couldn't read target config over ssh ($target)"
+    SRC="$src" TGT="$tgt" python3 <<'PY'
+import json, os
+src = json.loads(os.environ.get("SRC") or "{}")
+tgt = json.loads(os.environ.get("TGT") or "{}")
+MAC_ONLY = {"things", "ai-yolo-modes", "use-withcorp-on-access-failure"}
+def keys(d, *path):
+    cur = d
+    for p in path:
+        cur = (cur or {}).get(p, {})
+    return set(cur.keys()) if isinstance(cur, dict) else set()
+base = lambda n: n.split("@", 1)[0]
+changed = False
+add_mkt = keys(src, "extraKnownMarketplaces") - keys(tgt, "extraKnownMarketplaces")
+if add_mkt:
+    changed = True
+    print("MARKETPLACES to add on target (copy the entry verbatim; private repos need `gh auth login`):")
+    for m in sorted(add_mkt): print(f"  + {m}")
+add_pl = keys(src, "enabledPlugins") - keys(tgt, "enabledPlugins")
+if add_pl:
+    changed = True
+    print("PLUGINS on source but not target (install: `claude plugin install <name>@<marketplace>`):")
+    for p in sorted(add_pl):
+        tag = "   ! Mac-only - likely SKIP" if base(p) in MAC_ONLY else ""
+        print(f"  + {p}{tag}")
+if keys(src, "hooks"):
+    changed = True
+    print("HOOKS defined on source (review before copying - often call platform-specific binaries):")
+    for h in sorted(keys(src, "hooks")): print(f"  ~ {h}")
+if keys(src, "mcpServers"):
+    changed = True
+    print("MCP servers on source (usually DON'T transfer - OAuth / local-process creds won't move):")
+    for s in sorted(keys(src, "mcpServers")): print(f"  ~ {s}")
+if not changed:
+    print("target already mirrors source - nothing to migrate.")
+PY
+}
+
 cmd_teleport() {
     if [[ "${1:-}" == exit-worktree ]]; then shift; _tp_exit_worktree "$@"; return; fi
+    if [[ "${1:-}" == preflight ]]; then shift; _tp_preflight "$@"; return; fi
+    if [[ "${1:-}" == rsync ]]; then shift; _tp_rsync "$@"; return; fi
+    if [[ "${1:-}" == config-delta ]]; then shift; _tp_config_delta "$@"; return; fi
     local query="" target="" to=auto mode=clone tcwd="" note="" rc_on=1 allow_wt=0
     local model="" effort="" name="" dry=0 force=0 a
     local -a pos=()

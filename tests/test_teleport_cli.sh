@@ -124,4 +124,29 @@ check "exit-worktree: not-in-worktree message" bash -c 'grep -q "not in a worktr
 kill $FAKEPID 2>/dev/null; wait $FAKEPID 2>/dev/null
 rm -rf /tmp/tpx-repo /tmp/tpx-plain
 
+# 5. source-side helpers: preflight / rsync / config-delta
+GR=$(mktemp -d)
+git init -q "$GR/clean" && ( cd "$GR/clean" && git config user.email a@b && git config user.name t && echo x > f && git add f && git commit -qm i )
+out=$("$CLI" teleport preflight "$GR/clean" 2>&1)
+check "preflight: clean repo w/o upstream -> not clone-clean (note)" bash -c 'grep -q "recommend: " <<<"$1"' _ "$out"
+git clone -q "$GR/clean" "$GR/pushed" && ( cd "$GR/pushed" && git config user.email a@b && git config user.name t )
+out=$("$CLI" teleport preflight "$GR/pushed" 2>&1)
+check "preflight: clean+pushed -> recommend: clone" bash -c 'grep -q "recommend: clone" <<<"$1"' _ "$out"
+echo dirty >> "$GR/pushed/f"
+out=$("$CLI" teleport preflight "$GR/pushed" 2>&1)
+check "preflight: dirty -> recommend: rsync" bash -c 'grep -q "recommend: rsync" <<<"$1"' _ "$out"
+mkdir -p "$GR/big/sub1" "$GR/big/sub2"; head -c 3000000 /dev/zero > "$GR/big/sub1/blob"; echo s > "$GR/big/sub2/f"
+out=$(RSYNC_CONFIRM_THRESHOLD_MB=1 "$CLI" teleport rsync "$GR/big" "$GR/dst" 2>&1); rc=$?
+check "rsync: over threshold w/o --yes -> non-zero" test $rc -ne 0
+check "rsync: per-dir breakdown printed" bash -c 'grep -q "sub1" <<<"$1"' _ "$out"
+check "rsync: nothing copied" test ! -e "$GR/dst"
+mkdir -p "$GR/big/.git" "$GR/big/node_modules"; echo e > "$GR/big/.env"; echo n > "$GR/big/node_modules/x"; echo g > "$GR/big/.git/HEAD"
+out=$(RSYNC_CONFIRM_THRESHOLD_MB=1 "$CLI" teleport rsync "$GR/big" "$GR/dst" --yes 2>&1); rc=$?
+check "rsync: --yes copies" test $rc -eq 0 -a -f "$GR/dst/sub2/f"
+check "rsync: keeps .env and .git" test -f "$GR/dst/.env" -a -f "$GR/dst/.git/HEAD"
+check "rsync: excludes node_modules" test ! -e "$GR/dst/node_modules"
+out=$("$CLI" teleport config-delta nonexistent-host.invalid 2>&1); rc=$?
+check "config-delta: dispatched, fails cleanly on unreachable host" bash -c '[[ $1 -ne 0 ]] && grep -q "couldn.t read target config" <<<"$2"' _ $rc "$out"
+rm -rf "$GR"
+
 echo; [[ $FAILS -eq 0 ]] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }
