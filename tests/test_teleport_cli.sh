@@ -99,4 +99,29 @@ check "non-self: effort omitted" bash -c '! grep -q -- "--effort" <<<"$1"' _ "$o
 out=$(CLAUDE_CODE_SESSION_ID=$OLD CLAUDE_EFFORT=high "$CLI" teleport "$OLD" h --target-cwd /srv/p --effort low --migrate --dry-run 2>&1)
 check "self: explicit --effort wins" bash -c 'grep -q -- "--effort low" <<<"$1"' _ "$out"
 
+# 10. exit-worktree
+out=$("$CLI" teleport exit-worktree "$OLD" 2>&1); rc=$?
+check "exit-worktree: dispatched (not a session query)" bash -c '! grep -Eq "unknown|usage: .* teleport <session" <<<"$1"' _ "$out"
+check "exit-worktree: no live session -> non-zero" test $rc -ne 0
+check "exit-worktree: clear no-live message" bash -c 'grep -q "no live session for $2" <<<"$1"' _ "$out" "$OLD"
+out=$("$CLI" teleport exit-worktree 2>&1); rc=$?
+check "exit-worktree: needs arg" test $rc -ne 0
+LIVEU=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+mkdir -p /tmp/tpx-repo/.claude/worktrees/wt1
+( cd /tmp/tpx-repo/.claude/worktrees/wt1 && exec -a "claude --resume $LIVEU" sleep 30 ) & FAKEPID=$!
+sleep 0.5
+out=$("$CLI" teleport exit-worktree "$LIVEU" --dry-run 2>&1); rc=$?
+check "exit-worktree: dry-run exit 0 on live worktree session" test $rc -eq 0
+check "exit-worktree: drives via agent-sessions send" bash -c 'grep -q "agent-sessions send --raw $2" <<<"$1"' _ "$out" "$LIVEU"
+check "exit-worktree: no tmux send-keys" bash -c '! grep -q "send-keys" <<<"$1"' _ "$out"
+kill $FAKEPID 2>/dev/null; wait $FAKEPID 2>/dev/null
+mkdir -p /tmp/tpx-plain
+( cd /tmp/tpx-plain && exec -a "claude --resume $LIVEU" sleep 30 ) & FAKEPID=$!
+sleep 0.5
+out=$("$CLI" teleport exit-worktree "$LIVEU" 2>&1); rc=$?
+check "exit-worktree: not in worktree -> exit 0" test $rc -eq 0
+check "exit-worktree: not-in-worktree message" bash -c 'grep -q "not in a worktree" <<<"$1"' _ "$out"
+kill $FAKEPID 2>/dev/null; wait $FAKEPID 2>/dev/null
+rm -rf /tmp/tpx-repo /tmp/tpx-plain
+
 echo; [[ $FAILS -eq 0 ]] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }

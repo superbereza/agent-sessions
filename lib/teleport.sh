@@ -5,16 +5,72 @@
 
 _TP_PY() { python3 "$SCRIPT_ROOT/lib/teleport.py" "$@"; }
 
-# Live /proc cwd of a running `claude … <uuid>` process, if any (empty otherwise).
-_tp_live_cwd() {
+# Live pid of a running `claude … <uuid>` process (empty if none).
+_tp_live_pid() {
     local uuid="$1" p
     for p in /proc/[0-9]*; do
         [[ -r "$p/cmdline" ]] || continue
         if tr '\0' ' ' < "$p/cmdline" 2>/dev/null | grep -q -- "claude.*$uuid"; then
-            readlink "$p/cwd" 2>/dev/null && return 0
+            echo "${p#/proc/}"; return 0
         fi
     done
     return 0
+}
+
+# Live /proc cwd of a running `claude … <uuid>` process, if any (empty otherwise).
+_tp_live_cwd() {
+    local pid; pid=$(_tp_live_pid "$1")
+    [[ -n "$pid" ]] && readlink "/proc/$pid/cwd" 2>/dev/null
+    return 0
+}
+
+# teleport exit-worktree <session|uuid> [--dry-run]: drive the LIVE session out of its git
+# worktree via ExitWorktree. Backend-agnostic: injects through `agent-sessions send` (herdr/bb/tmux),
+# verifies structurally via /proc/<pid>/cwd.
+_tp_exit_worktree() {
+    local q="" dry=0 a
+    for a in "$@"; do
+        case "$a" in --dry-run) dry=1 ;; -*) die "teleport exit-worktree: unknown flag '$a'" ;; *) q="$a" ;; esac
+    done
+    [[ -n "$q" ]] || die "usage: $PROG teleport exit-worktree <session|uuid> [--dry-run]"
+    local uuid="$q"
+    if ! [[ "$uuid" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]]; then
+        uuid=$(python3 -I - "$REGISTRY" "$q" <<'PY'
+import json,sys
+try: d=json.load(open(sys.argv[1]))
+except Exception: d={}
+e=d.get(sys.argv[2]) or {}
+print(e.get("uuid","") if isinstance(e,dict) else "")
+PY
+)
+        [[ -n "$uuid" ]] || die "teleport exit-worktree: '$q' is not a uuid and has no registered uuid"
+    fi
+    local pid; pid=$(_tp_live_pid "$uuid")
+    [[ -n "$pid" ]] || die "teleport exit-worktree: no live session for $uuid (resume it first, then retry)"
+    local cur; cur=$(readlink "/proc/$pid/cwd" 2>/dev/null || true)
+    if [[ -z "$cur" ]] || ! _TP_PY is-worktree-cwd "$cur"; then
+        echo "session $uuid is not in a worktree (cwd=${cur:-?}) - nothing to do"; return 0
+    fi
+    local msg="Call the ExitWorktree tool now to leave the current git worktree and return to the repo root. This is an intentional relocation requested via agent-sessions teleport. After it completes, run pwd and confirm the new working directory."
+    local backend="unresolved"
+    if resolve_any "$q" >/dev/null 2>&1; then backend="$R_BACKEND"
+    elif resolve_any "$uuid" >/dev/null 2>&1; then backend="$R_BACKEND"; q="$uuid"; fi
+    if (( dry )); then
+        echo "would run: $PROG send --raw $q <ExitWorktree instruction>   (backend: $backend, pid $pid, cwd $cur)"
+        return 0
+    fi
+    [[ "$backend" != unresolved ]] || die "teleport exit-worktree: live pid $pid found but no backend session matches '$q'"
+    echo "-> asking $uuid ($backend, pid $pid) to ExitWorktree via '$PROG send'; verifying via /proc..."
+    "$0" send --raw "$q" "$msg" || die "teleport exit-worktree: send failed"
+    local i new
+    for ((i=0; i<15; i++)); do
+        sleep 2
+        new=$(readlink "/proc/$pid/cwd" 2>/dev/null || true)
+        if [[ -n "$new" && "$new" != */.claude/worktrees/* ]]; then
+            echo "exited worktree -> $new"; return 0
+        fi
+    done
+    die "teleport exit-worktree: still in a worktree after ~30s - check the session (it may be busy or asking for confirmation)"
 }
 
 # Remote landing: probe -> mkdir -> rsync (jsonl [+ memory]) -> `agent-sessions spawn --resume` on the target.
@@ -93,6 +149,7 @@ PLAN
 }
 
 cmd_teleport() {
+    if [[ "${1:-}" == exit-worktree ]]; then shift; _tp_exit_worktree "$@"; return; fi
     local query="" target="" to=auto mode=clone tcwd="" note="" rc_on=1 allow_wt=0
     local model="" effort="" name="" dry=0 force=0 a
     local -a pos=()
