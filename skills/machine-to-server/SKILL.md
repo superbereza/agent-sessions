@@ -18,12 +18,38 @@ Bulk version of **session-teleport**: discover every Claude Code session on this
 target (`--to auto|herdr|tmux|bb`). Discovery is registry-free — the same scan as **sessions-to-bb**,
 built only on what Claude Code itself writes, so it works for any user on a stock install.
 
-**Codex:** teleport accepts a Codex session id too (auto-detected via `~/.codex/sessions/**/rollout-*-<id>.jsonl`);
-clone and migrate both work (codex `--migrate` to localhost is a no-op; a worktree cwd is refused, as for Claude, unless you pass --allow-worktree) and `--to auto|bb|herdr|tmux` lands it (no Remote Control for Codex).
-Codex discovery is a process scan + newest rollout per cwd, see **sessions-to-bb** step 2b.
+**Codex is in the same pass.** The move-list below collects **both** Claude and Codex sessions, and
+`teleport <id> <server>` auto-detects the agent by which store holds the id (`~/.codex/sessions/**/rollout-*-<id>.jsonl`
+= codex). Clone and migrate both work for Codex (codex `--migrate` to localhost is a no-op; a worktree
+cwd is refused, as for Claude, unless you pass `--allow-worktree`); `--to auto|bb|herdr|tmux` lands it
+(no Remote Control for Codex). Codex discovery differs — no pid→id state file — so it's a heuristic
+(process scan + newest rollout per cwd); the deeper write-up is **sessions-to-bb** step 2b.
 
 One chat only? Use **session-teleport**. This skill is the loop around it, plus the once-per-machine
 prep (server readiness, config diff) you'd otherwise repeat.
+
+## Pick the landing backend first — talk it through
+
+Before you collect or move anything, **agree with the user which backend the whole batch lands on**
+(it's the `--to` of every teleport). Don't silently default — say out loud what each gives, then
+recommend. In order of what to reach for:
+
+- **bb (recommended default)** — each chat becomes a thread in **bb's web UI** ([getbb.app](https://getbb.app)).
+  Nothing to babysit on the server beyond the bb app; bb persists and resumes its own threads across
+  reboot; it hosts **both Claude and Codex**. Pick this unless the user specifically wants the native
+  phone Remote Control. `--to bb`.
+- **herdr — if they want native Remote Control.** Claude sessions keep their **Remote Control chat on
+  the phone**, and herdr (run as a service — see **tmux-to-herdr**, [herdr.dev](https://herdr.dev))
+  keeps them alive across reboot with `heal`/`reconnect` and proper named RC chats. The right home for
+  an RC-first workflow on a headless server. (Codex has no RC, but herdr still hosts it with
+  `attach`/web UI.) `--to herdr`.
+- **tmux — if they want neither of the above.** Barebones detached sessions you manage yourself.
+  Claude still gets an RC chat, but nothing heals them or survives a reboot — it's the fallback when
+  bb's UI and running a herdr service are both unwanted. `--to tmux`.
+
+`--to auto` picks herdr if its server is running on the target, else tmux — fine for a quick move,
+but for a deliberate migration **state the choice** so the user knows where their chats will live.
+Decide the default for the batch here; you can still override `--to` per session in the loop.
 
 ## Iron rules
 
@@ -70,6 +96,10 @@ Install/enable whatever it reports on the target, once, before the loop.
 
 ## 2. Collect every session — no registry needed
 
+Collect **Claude and Codex** here; both feed one move-list for the loop in section 5.
+
+### 2a. Claude sessions
+
 Claude Code writes a state file per **live** session at `~/.claude/sessions/<pid>.json`
 (`{pid, sessionId, cwd, kind, …}`). Dormant chats are transcripts under `~/.claude/projects/`.
 Scan both (same discovery as sessions-to-bb):
@@ -99,8 +129,57 @@ for p in sorted(glob.glob(f"{home}/.claude/projects/*/*.jsonl"), key=os.path.get
 PY
 ```
 
-Build your move-list from the **interactive** live ones (+ any dormant chats the user still wants).
-Note each one's **uuid** and **cwd** — you'll need the cwd to decide how its project travels.
+### 2b. Codex sessions
+
+Codex has **no pid→id state file**, so discovery is a heuristic: scan processes for codex and pair
+each one's cwd with the newest rollout for that cwd; list dormant rollouts by mtime. The id is the
+36-char uuid at the end of the rollout file name.
+
+```bash
+python3 - <<'PY'
+import os, glob, json, time, subprocess
+home = os.path.expanduser("~")
+roll = sorted(glob.glob(f"{home}/.codex/sessions/*/*/*/rollout-*-*.jsonl"), key=os.path.getmtime, reverse=True)
+def meta_cwd(p):
+    try:
+        with open(p) as f:
+            o = json.loads(f.readline())
+        return (o.get("payload") or {}).get("cwd")
+    except Exception: return None
+# live: codex processes -> cwd -> newest rollout whose session_meta cwd matches
+live_ids = set()
+print("# LIVE codex (pair each process cwd with its newest rollout):")
+try:
+    pids = subprocess.check_output(["pgrep","-x","codex"], text=True).split()
+except Exception:
+    pids = []
+for pid in pids:
+    try: cwd = os.readlink(f"/proc/{pid}/cwd")          # macOS: lsof -a -p <pid> -d cwd -Fn
+    except Exception: cwd = None
+    hit = next((p for p in roll if cwd and meta_cwd(p) == cwd), None)
+    if hit:
+        rid = os.path.basename(hit)[:-6][-36:]
+        live_ids.add(rid)
+        print(f"  {rid}  {cwd}  (pid {pid})")
+    else:
+        print(f"  (pid {pid}) cwd {cwd} — no rollout matched; confirm with the user")
+print("\n# DORMANT codex rollouts, newest first:")
+for p in roll[:20]:
+    rid = os.path.basename(p)[:-6][-36:]
+    if rid in live_ids: continue
+    print(f"  {time.strftime('%m-%d %H:%M', time.localtime(os.path.getmtime(p)))}  {rid}  <- {meta_cwd(p)}")
+PY
+```
+
+Two live codex in one cwd are ambiguous — confirm which with the user. On macOS swap the
+`/proc/<pid>/cwd` readlink for `lsof -a -p <pid> -d cwd -Fn` (take the `n`-prefixed line).
+
+### Build the move-list
+
+From **2a + 2b**: the **interactive** live Claude sessions and the live codex ones (+ any dormant
+chats the user still wants). Note each one's **id** and **cwd** — teleport auto-detects the agent, so
+Claude uuids and Codex ids go through the **same** loop in section 5 (no `--agent` needed); the cwd
+decides how its project travels.
 
 ## 3. Worktree-bound sessions first
 
@@ -126,11 +205,13 @@ agent-sessions teleport preflight <cwd> [<cwd> …]   # git state + important gi
 
 ## 5. Teleport each session
 
-Loop your move-list, **one at a time**. Pick `--clone` (keep it running here too) vs `--migrate`
-(move it off this machine):
+Loop your move-list, **one at a time** (Claude uuids and Codex ids both — teleport auto-detects the
+agent, no `--agent` flag). Pick `--clone` (keep it running here too) vs `--migrate` (move it off this
+machine):
 
 ```bash
-UUID=<uuid>; CWD=<cwd>
+UUID=<id>   # a Claude uuid or a Codex session id
+CWD=<cwd>
 agent-sessions teleport "$UUID" <server> \
     --to auto \                     # or herdr|tmux|bb
     --clone \                       # or --migrate (then end the source session here)
