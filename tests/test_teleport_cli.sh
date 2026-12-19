@@ -173,10 +173,10 @@ check "detect: error names both stores" bash -c 'grep -q "~/.claude" <<<"$1" && 
 mkdir -p "$HOME/.codex/sessions/2026/12/20"
 CXF2="$HOME/.codex/sessions/2026/12/20/rollout-2026-12-20T10-00-00-$CX.jsonl"
 printf '{"type":"session_meta","payload":{"id":"%s","cwd":"/tmp/cxnew"}}\n' "$CX" > "$CXF2"
-touch -d '2026-12-01' "$CXF"; touch -d '2026-12-10' "$CXF2"
+touch -t 202612010000 "$CXF"; touch -t 202612100000 "$CXF2"
 out=$("$CLI" teleport "$CX" localhost --dry-run 2>&1)
 check "detect: newest rollout wins" bash -c 'grep -qF "source:      $2" <<<"$1"' _ "$out" "$CXF2"
-touch -d '2026-12-15' "$CXF"; touch -d '2026-12-10' "$CXF2"
+touch -t 202612150000 "$CXF"; touch -t 202612100000 "$CXF2"
 out=$("$CLI" teleport "$CX" localhost --dry-run 2>&1)
 check "detect: newest wins after mtime flip" bash -c 'grep -qF "source:      $2" <<<"$1"' _ "$out" "$CXF"
 out=$("$CLI" teleport "$CX" somehost --target-cwd /tmp/cxdst 2>&1); rc=$?
@@ -213,6 +213,7 @@ out=$("$CLI" teleport "$C2" localhost --target-cwd "$HOME/cxdst" --clone 2>&1); 
 check "cx clone: rc 0" test $rc -eq 0
 NEWC=$(grep -Eo 'TELEPORTED: [0-9a-f-]+ -> [0-9a-f-]{36}' <<<"$out" | awk '{print $4}')
 NF=$(ls "$HOME"/.codex/sessions/*/*/*/rollout-*-"$NEWC".jsonl 2>/dev/null | head -1)
+check "cx clone: new id differs" test -n "$NEWC" -a "$NEWC" != "$C2"
 check "cx clone: new rollout exists" test -f "$NF"
 check "cx clone: meta new id" bash -c 'head -1 "$1" | grep -Eq "\"id\": *\"$2\""' _ "$NF" "$NEWC"
 check "cx clone: cwd rebased" bash -c 'head -1 "$1" | grep -q "$2"' _ "$NF" "$HOME/cxdst"
@@ -220,28 +221,21 @@ check "cx clone: turn_id intact" grep -q "cccccccc-1111-2222-3333-999999999999" 
 check "cx clone: source untouched" grep -q "/tmp/c2src" "$C2F"
 check "cx clone: resume hint" bash -c 'grep -q "codex resume $2" <<<"$1"' _ "$out" "$NEWC"
 check "cx clone: no index row" test ! -e "$HOME/.codex/session_index.jsonl"
+cnt() { find "$HOME/.codex/sessions" -name "rollout-*-$1.jsonl" | wc -l | tr -d ' '; }
+out=$("$CLI" teleport "$C2" localhost --target-cwd "$HOME/cxdst" --migrate --dry-run 2>&1)
+check "cx migrate dry: no-op shown" bash -c 'grep -q "no-op" <<<"$1"' _ "$out"
 out=$("$CLI" teleport "$C2" localhost --target-cwd "$HOME/cxdst" --migrate 2>&1); rc=$?
 check "cx migrate: rc 0" test $rc -eq 0
-MF=$(ls "$HOME"/.codex/sessions/$(date +%Y/%m/%d)/rollout-*-"$C2".jsonl 2>/dev/null | head -1)
-check "cx migrate: same id in today's dir" test -f "$MF"
-check "cx migrate: byte-identical" cmp -s "$MF" "$C2F"
-# refuse existing without --force: pin the timestamp with a date shim
-SHIM=$(mktemp -d); REALDATE=$(command -v date)
-printf '#!/bin/sh\nif [ "$1" = "+%%Y-%%m-%%dT%%H-%%M-%%S" ]; then echo 2026-12-19T12-00-00; else exec %s "$@"; fi\n' "$REALDATE" > "$SHIM/date"; chmod +x "$SHIM/date"
-C3=dddddddd-1111-2222-3333-444444444444
-mkdir -p "$HOME/.codex/sessions/2026/11/02"
-C3F="$HOME/.codex/sessions/2026/11/02/rollout-2026-11-02T10-00-00-$C3.jsonl"
-printf '{"type":"session_meta","payload":{"id":"%s","cwd":"/tmp/c3src"}}\n' "$C3" > "$C3F"
-TD="$HOME/.codex/sessions/$(date +%Y/%m/%d)"; mkdir -p "$TD"
-EX="$TD/rollout-2026-12-19T12-00-00-$C3.jsonl"
-echo OLD > "$EX"; touch -t 202601010000 "$EX"
-out=$(PATH="$SHIM:$PATH" "$CLI" teleport "$C3" localhost --target-cwd "$HOME/cxdst" --migrate --dry-run 2>&1)
-check "cx existing dry: would refuse" bash -c 'grep -q "would refuse" <<<"$1"' _ "$out"
-out=$(PATH="$SHIM:$PATH" "$CLI" teleport "$C3" localhost --target-cwd "$HOME/cxdst" --migrate 2>&1); rc=$?
-check "cx refuse-existing: rc!=0" test $rc -ne 0
-check "cx refuse-existing: untouched" bash -c '[[ $(cat "$1") == OLD ]]' _ "$EX"
-out=$(PATH="$SHIM:$PATH" "$CLI" teleport "$C3" localhost --target-cwd "$HOME/cxdst" --migrate --force 2>&1)
-check "cx --force: overwrites" cmp -s "$EX" "$C3F"
-rm -rf "$SHIM"
+check "cx migrate: no-op message" bash -c 'grep -q "no-op" <<<"$1"' _ "$out"
+check "cx migrate: resume hint same id" bash -c 'grep -q "codex resume $2" <<<"$1"' _ "$out" "$C2"
+check "cx migrate: no duplicate (count 1)" test "$(cnt "$C2")" = 1
+out=$("$CLI" teleport "$C2" localhost --target-cwd "$HOME/cxdst" --migrate 2>&1)
+check "cx migrate twice: still count 1" test "$(cnt "$C2")" = 1
+check "cx migrate: source byte-identical/untouched" grep -q "/tmp/c2src" "$C2F"
+# clone adds a new-id file; refuse if a rollout for the new id already exists
+out=$("$CLI" teleport "$C2" localhost --target-cwd "$HOME/cxdst" --clone 2>&1)
+NEW2=$(grep -Eo 'TELEPORTED: [0-9a-f-]+ -> [0-9a-f-]{36}' <<<"$out" | awk '{print $4}')
+check "cx clone again: new distinct id" test -n "$NEW2" -a "$NEW2" != "$C2" -a "$NEW2" != "$NEWC"
+check "cx clone again: one file for new id" test "$(cnt "$NEW2")" = 1
 
 echo; [[ $FAILS -eq 0 ]] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }

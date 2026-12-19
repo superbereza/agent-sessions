@@ -292,17 +292,39 @@ if not changed:
 PY
 }
 
+# Does a codex rollout for <id> exist under <sessions-root>, other than <exclude>?
+# Prints the first match (empty if none). Portable (python os.walk). Task 5 can
+# reuse this logic over ssh on the TARGET host (filename `test -e` can't catch a re-send).
+_tp_codex_has_id() {
+    python3 -c 'import os,sys
+root,u,ex=sys.argv[1:4]
+for d,_,fs in os.walk(root):
+    for f in sorted(fs):
+        if f.startswith("rollout-") and f.endswith("-"+u+".jsonl"):
+            q=os.path.join(d,f)
+            if q!=ex:
+                print(q); sys.exit(0)' "$1" "$2" "${3:-}"
+}
+
 # Codex localhost relocate. Called from cmd_teleport (dynamic scope: uuid mode
 # src_jsonl src_cwd tgt_cwd dry force). No index row, no memory/ (spike finding).
+# Existence is ID-based, not filename-based (the filename carries a timestamp).
 _tp_local_codex() {
-    local new_uuid="$uuid" tgt_dir tgt_jsonl
+    local new_uuid="$uuid" tgt_dir tgt_jsonl now root="$HOME/.codex/sessions"
     [[ "$mode" == clone ]] && new_uuid=$(python3 -c 'import uuid;print(uuid.uuid4())')
-    tgt_dir="$HOME/.codex/sessions/$(date +%Y/%m/%d)"
-    tgt_jsonl="$tgt_dir/rollout-$(date +%Y-%m-%dT%H-%M-%S)-$new_uuid.jsonl"
-    local exists_action=""
-    if [[ -e "$tgt_jsonl" && "$src_jsonl" != "$tgt_jsonl" ]]; then
-        if (( force )); then exists_action="would overwrite existing $tgt_jsonl (--force)"
-        else exists_action="would refuse: $tgt_jsonl already exists (use --force to overwrite)"; fi
+    now=$(date +%Y/%m/%d/%Y-%m-%dT%H-%M-%S)   # one date call: dir and filename can't disagree
+    tgt_dir="$root/${now%/*}"
+    tgt_jsonl="$tgt_dir/rollout-${now##*/}-$new_uuid.jsonl"
+    local noop=0 exists_action="" dup
+    if [[ "$mode" == migrate ]]; then
+        noop=1   # id unchanged: it is already in the store (the source itself)
+        exists_action="no-op: $uuid already in ~/.codex/sessions (migrate localhost writes nothing)"
+    else
+        dup=$(_tp_codex_has_id "$root" "$new_uuid" "$src_jsonl")
+        if [[ -n "$dup" ]]; then
+            if (( force )); then exists_action="would overwrite existing $dup (--force)"
+            else exists_action="would refuse: rollout for $new_uuid already exists: $dup (use --force to overwrite)"; fi
+        fi
     fi
     if (( dry )); then
         cat <<PLAN
@@ -319,17 +341,19 @@ teleport plan (dry-run, nothing copied)
 PLAN
         return 0
     fi
+    if (( noop )); then
+        echo "already in ~/.codex/sessions (migrate localhost is a no-op; codex resumes in the launch cwd)"
+        echo "localhost: no spawn (resume with: codex resume $uuid in $tgt_cwd)"
+        return 0
+    fi
     if [[ -n "$exists_action" && $force -eq 0 ]]; then
-        die "teleport: target transcript already exists: $tgt_jsonl (refusing to overwrite; pass --force)"
+        die "teleport: rollout for $new_uuid already exists: $dup (refusing to overwrite; pass --force)"
     fi
+    [[ -n "${dup:-}" ]] && rm -f "$dup"
     mkdir -p "$tgt_dir"
-    if [[ "$mode" == clone ]]; then
-        _TP_PY rewrite-clone-codex "$src_jsonl" "$uuid" "$new_uuid" "$tgt_cwd" > "$tgt_jsonl.tmp" \
-            || { rm -f "$tgt_jsonl.tmp"; die "teleport: clone rewrite failed"; }
-        mv "$tgt_jsonl.tmp" "$tgt_jsonl"
-    else
-        [[ "$src_jsonl" == "$tgt_jsonl" ]] || cp -p "$src_jsonl" "$tgt_jsonl"
-    fi
+    _TP_PY rewrite-clone-codex "$src_jsonl" "$uuid" "$new_uuid" "$tgt_cwd" > "$tgt_jsonl.tmp" \
+        || { rm -f "$tgt_jsonl.tmp"; die "teleport: clone rewrite failed"; }
+    mv "$tgt_jsonl.tmp" "$tgt_jsonl"
     echo "TELEPORTED: $uuid -> $new_uuid ($mode) $tgt_jsonl"
     echo "localhost: no spawn (resume with: codex resume $new_uuid in $tgt_cwd)"
 }
