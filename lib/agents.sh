@@ -142,7 +142,7 @@ agent_codex_args() {
 }
 agent_codex_kind() { echo codex; }
 agent_codex_ready_re() { echo 'OpenAI Codex \(v|/model to change'; }
-agent_codex_blocked_re() { echo 'needs review before it can run|Do you trust the contents of this directory'; }
+agent_codex_blocked_re() { echo 'needs review before it can run|Do you trust the contents of this directory|Session = latest cwd recorded in the'; }
 agent_codex_has_rc() { return 1; }
 agent_codex_exit_cmd() { echo /quit; }
 agent_codex_tmux_prefix() { echo cx; }
