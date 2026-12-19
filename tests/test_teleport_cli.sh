@@ -255,16 +255,26 @@ out=$("$CLI" teleport "$OLD" somehost --target-cwd /tmp/rxdst --dry-run 2>&1)
 check "claude remote dry: unchanged (claude spawn)" bash -c 'grep -q -- "--agent claude --resume" <<<"$1" && grep -q "check agent-sessions, claude" <<<"$1" && ! grep -q "agent: " <<<"$1"' _ "$out"
 
 # shims: ssh <host> <cmd> runs <cmd> in a local "remote" HOME; rsync copies. Simulates the target.
+# The remote-side PATH is deliberately NARROW (not the test host's real PATH): only a
+# python3 dir + system dirs + $RH/.local/bin, where stub `agent-sessions`/`codex`/`claude`
+# executables live (the probe's known-install-dirs fallback finds them there). This way the
+# probe/spawn checks exercise the target-detection logic, not whatever happens to be
+# installed on the machine running the test suite.
 SHIM=$(mktemp -d); RH=$(mktemp -d)
-cat > "$SHIM/ssh" <<'SH'
+mkdir -p "$RH/.local/bin"
+for b in agent-sessions codex claude; do printf '#!/bin/sh\nexit 0\n' > "$RH/.local/bin/$b"; chmod +x "$RH/.local/bin/$b"; done
+PYDIR=$(dirname "$(command -v python3)")
+REMOTE_PATH="$PYDIR:/usr/bin:/bin:$RH/.local/bin"
+cat > "$SHIM/ssh" <<SH
 #!/bin/bash
-shift; [[ "$1" == "agent-sessions spawn "* ]] && { echo "SPAWN: $1"; exit 0; }
-HOME="$RH" bash -c "$1"
+shift; [[ "\$1" == "agent-sessions spawn "* ]] && { echo "SPAWN: \$1"; exit 0; }
+HOME="$RH" PATH="$REMOTE_PATH" bash -c "\$1"
 SH
 cat > "$SHIM/rsync" <<'SH'
 #!/bin/bash
 args=(); for a in "$@"; do [[ "$a" == -* ]] || args+=("$a"); done
-src="${args[0]}"; dst="${args[1]#*:}"; dst="${dst/#\~/$RH}"; mkdir -p "$(dirname "$dst")"; cp "$src" "$dst"
+src="${args[0]}"; dst="${args[1]#*:}"; dst="${dst/#\~/$RH}"; mkdir -p "$(dirname "$dst")"
+if [[ -d "$src" ]]; then cp -r "$src" "$dst"; else cp "$src" "$dst"; fi
 SH
 chmod +x "$SHIM/ssh" "$SHIM/rsync"
 rhas() { find "$RH/.codex/sessions" -name "rollout-*-$1.jsonl" 2>/dev/null | wc -l | tr -d ' '; }
@@ -292,6 +302,19 @@ CF=$(find "$RH/.codex/sessions" -name "rollout-*-$NEWR.jsonl" | head -1)
 check "cx remote clone: spawn line --agent codex" bash -c 'grep -q -- "--agent codex --resume $2" <<<"$1"' _ "$out" "$NEWR"
 check "cx remote clone: file landed" test -f "$CF"
 check "cx remote clone: old id gone, cwd rebased" bash -c '! grep -q "$2" "$1" && grep -q "/tmp/rxdst" "$1"' _ "$CF" "$RX"
+
+# Claude remote send (non-dry, over the same shims): regression pin for the `miss=$(grep ...)`
+# fix (lib/teleport.sh) — under set -e/pipefail, grep's rc 1 when nothing is MISSING used to
+# abort the function silently right after the probe, so every successful remote teleport died
+# unnoticed. This must reach rc 0 and actually land the transcript + memory on the target.
+CLSEND=99999999-8888-7777-6666-555555555555
+seed -tmp-claudesrc "$CLSEND" /tmp/claudesrc
+mkdir -p "$P/-tmp-claudesrc/memory"; echo claudemem > "$P/-tmp-claudesrc/memory/m.md"
+out=$(PATH="$SHIM:$PATH" "$CLI" teleport "$CLSEND" somehost --target-cwd /tmp/rxdst --clone --allow-worktree 2>&1); rc=$?
+check "claude remote send: rc 0" test $rc -eq 0
+NEWC2=$(find "$RH/.claude/projects" -name '*.jsonl' 2>/dev/null | head -1)
+check "claude remote send: transcript landed" test -n "$NEWC2" -a -f "$NEWC2"
+check "claude remote send: memory landed" bash -c 'grep -q claudemem "$1" 2>/dev/null' _ "$RH"/.claude/projects/*/memory/m.md
 rm -rf "$SHIM" "$RH"
 
 echo; [[ $FAILS -eq 0 ]] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }
