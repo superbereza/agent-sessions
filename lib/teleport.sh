@@ -292,6 +292,48 @@ if not changed:
 PY
 }
 
+# Codex localhost relocate. Called from cmd_teleport (dynamic scope: uuid mode
+# src_jsonl src_cwd tgt_cwd dry force). No index row, no memory/ (spike finding).
+_tp_local_codex() {
+    local new_uuid="$uuid" tgt_dir tgt_jsonl
+    [[ "$mode" == clone ]] && new_uuid=$(python3 -c 'import uuid;print(uuid.uuid4())')
+    tgt_dir="$HOME/.codex/sessions/$(date +%Y/%m/%d)"
+    tgt_jsonl="$tgt_dir/rollout-$(date +%Y-%m-%dT%H-%M-%S)-$new_uuid.jsonl"
+    local exists_action=""
+    if [[ -e "$tgt_jsonl" && "$src_jsonl" != "$tgt_jsonl" ]]; then
+        if (( force )); then exists_action="would overwrite existing $tgt_jsonl (--force)"
+        else exists_action="would refuse: $tgt_jsonl already exists (use --force to overwrite)"; fi
+    fi
+    if (( dry )); then
+        cat <<PLAN
+teleport plan (dry-run, nothing copied)
+  agent:       $agent
+  mode:        $mode
+  source:      $src_jsonl  (cwd $src_cwd)
+  target:      localhost   (cwd $tgt_cwd)
+  transcript:  $tgt_jsonl
+  uuid:        $uuid -> $new_uuid
+  memory:      none (codex has no per-project memory/)
+  existing:    ${exists_action:-none}
+  landing:     localhost: no spawn
+PLAN
+        return 0
+    fi
+    if [[ -n "$exists_action" && $force -eq 0 ]]; then
+        die "teleport: target transcript already exists: $tgt_jsonl (refusing to overwrite; pass --force)"
+    fi
+    mkdir -p "$tgt_dir"
+    if [[ "$mode" == clone ]]; then
+        _TP_PY rewrite-clone-codex "$src_jsonl" "$uuid" "$new_uuid" "$tgt_cwd" > "$tgt_jsonl.tmp" \
+            || { rm -f "$tgt_jsonl.tmp"; die "teleport: clone rewrite failed"; }
+        mv "$tgt_jsonl.tmp" "$tgt_jsonl"
+    else
+        [[ "$src_jsonl" == "$tgt_jsonl" ]] || cp -p "$src_jsonl" "$tgt_jsonl"
+    fi
+    echo "TELEPORTED: $uuid -> $new_uuid ($mode) $tgt_jsonl"
+    echo "localhost: no spawn (resume with: codex resume $new_uuid in $tgt_cwd)"
+}
+
 cmd_teleport() {
     if [[ "${1:-}" == exit-worktree ]]; then shift; _tp_exit_worktree "$@"; return; fi
     if [[ "${1:-}" == preflight ]]; then shift; _tp_preflight "$@"; return; fi
@@ -349,9 +391,9 @@ print(best[1] if best else "")' "$HOME/.codex/sessions" "$uuid" 2>/dev/null) || 
         src_cwd=$(_TP_PY detect-codex-cwd "$src_jsonl") || die "teleport: couldn't detect source cwd"
     fi
     [[ -n "$src_cwd" ]] || die "teleport: couldn't detect source cwd"
-    # TEMP: removed in Tasks 4/5 when codex localhost/remote land
-    if [[ "$agent" == codex ]] && (( ! dry )); then
-        die "teleport: codex teleport is not wired yet (Tasks 4/5); use --dry-run to preview"
+    # TEMP: remote codex lands in Task 5
+    if [[ "$agent" == codex && "$target" != localhost ]] && (( ! dry )); then
+        die "teleport: codex teleport is not wired yet (Task 5); use --dry-run to preview"
     fi
 
     # --- worktree guard (live /proc cwd or last transcript cwd)
@@ -375,6 +417,10 @@ print(best[1] if best else "")' "$HOME/.codex/sessions" "$uuid" 2>/dev/null) || 
         return $?
     fi
     [[ -d "$tgt_cwd" ]] && tgt_cwd=$(cd "$tgt_cwd" && pwd -P)   # resolve symlinks on the target
+    if [[ "$agent" == codex ]]; then
+        _tp_local_codex   # uses this function's locals (dynamic scope)
+        return $?
+    fi
     local tgt_enc tgt_dir; tgt_enc=$(_TP_PY encode-cwd "$tgt_cwd"); tgt_dir="$projects/$tgt_enc"
 
     local new_uuid="$uuid" tgt_jsonl mem_action
