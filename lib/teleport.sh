@@ -73,6 +73,33 @@ PY
     die "teleport exit-worktree: still in a worktree after ~30s - check the session (it may be busy or asking for confirmation)"
 }
 
+# Remote codex helper: build the ssh command string that runs a python snippet on the TARGET
+# (the local _tp_codex_has_id can't run there). ops: has <id> -> print rollouts holding <id>;
+# swap <id> <tmpfinal> -> remove every rollout for <id>, then rename <tmpfinal>.tmp -> <tmpfinal>.
+# Every argument goes through printf %q (injection-safe); ~ is expanded by python on the target.
+_tp_cx_remote_cmd() {
+    local op="$1" id="$2" fin="$3" py
+    py='import os,sys
+op,u,fin=sys.argv[1:4]
+root=os.path.expanduser("~/.codex/sessions")
+fin=os.path.expanduser(fin)
+def hits():
+    r=[]
+    for d,_,fs in os.walk(root):
+        for f in sorted(fs):
+            if f.startswith("rollout-") and f.endswith("-"+u+".jsonl"):
+                r.append(os.path.join(d,f))
+    return r
+if op=="has":
+    print("\n".join(hits()))
+else:
+    if not os.path.isfile(fin+".tmp"): sys.exit(1)
+    for q in hits():
+        os.remove(q)
+    os.rename(fin+".tmp",fin)'
+    printf 'python3 -c %q %q %q %q' "$py" "$op" "$id" "$fin"
+}
+
 # Remote landing: probe -> mkdir -> rsync (jsonl [+ memory]) -> `agent-sessions spawn --resume` on the target.
 # Runs inside cmd_teleport and reads its locals (dynamic scope): target to mode tgt_cwd src_jsonl src_dir
 # uuid src_cwd note rc_on model effort name dry force projects.
@@ -85,35 +112,47 @@ _tp_remote() {
     tenc=$(_TP_PY encode-cwd "$tgt_cwd")
     [[ "$mode" == clone ]] && new_uuid=$(python3 -c 'import uuid;print(uuid.uuid4())')
     local rdir="~/.claude/projects/$tenc" rjsonl="~/.claude/projects/$tenc/$new_uuid.jsonl"
+    local rname="$new_uuid.jsonl" cx_root='~/.codex/sessions'
+    if [[ "$agent" == codex ]]; then
+        local now; now=$(date +%Y/%m/%d/%Y-%m-%dT%H-%M-%S)   # one call: dir and filename agree
+        rdir="$cx_root/${now%/*}"; rname="rollout-${now##*/}-$new_uuid.jsonl"; rjsonl="$rdir/$rname"
+    fi
     local lname="${name:-$hname/$(basename "$tgt_cwd")}"
-    local m="$model"; [[ -n "$m" ]] || m=$(_TP_PY detect-model "$src_jsonl")
+    local m="$model"
+    [[ -n "$m" || "$agent" == codex ]] || m=$(_TP_PY detect-model "$src_jsonl")   # codex: own config unless --model
     local self=0; [[ "${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-}}" == "$uuid" ]] && self=1
     local e="$effort"
     [[ -z "$e" ]] && (( self )) && e="${CLAUDE_EFFORT:-}"   # carry the live effort only when teleporting self
     local srcm; srcm=$(uname -n)
     local brief_remote="/tmp/teleport-brief-$new_uuid.md"
-    local spawn="agent-sessions spawn $(printf '%q %q' "$tgt_cwd" "$lname") --backend $(printf '%q' "$to") --agent claude --resume $new_uuid"
+    local spawn="agent-sessions spawn $(printf '%q %q' "$tgt_cwd" "$lname") --backend $(printf '%q' "$to") --agent $agent --resume $new_uuid"
     [[ -n "$m" ]] && spawn+=" --model $(printf '%q' "$m")"
     [[ -n "$e" ]] && spawn+=" --effort $(printf '%q' "$e")"
     spawn+=" --prompt-file $brief_remote --url"
-    local probe='for b in agent-sessions claude python3; do p=$(command -v $b 2>/dev/null); for d in $HOME/.npm-global/bin $HOME/.local/bin /usr/local/bin $HOME/bin; do [ -z "$p" ] && [ -x "$d/$b" ] && p="$d/$b"; done; [ -n "$p" ] || echo "MISSING:$b"; done'
+    local probe='for b in agent-sessions '"$agent"' python3; do p=$(command -v $b 2>/dev/null); for d in $HOME/.npm-global/bin $HOME/.local/bin /usr/local/bin $HOME/bin; do [ -z "$p" ] && [ -x "$d/$b" ] && p="$d/$b"; done; [ -n "$p" ] || echo "MISSING:$b"; done'
     local briefing
     briefing="Teleported chat. Source machine: $srcm (cwd $src_cwd). Mode: $mode (uuid $uuid -> $new_uuid). Target cwd: $tgt_cwd.
 The source session lives on — commit and push anything you change so the two copies don't diverge.${note:+
 Note from the sender: $note}
 Project files are not shipped with the transcript; they stay on $srcm unless synced separately."
     local mem_local="none (source has no memory/)"
-    [[ -d "$src_dir/memory" ]] && mem_local="ship $src_dir/memory only if $host:$rdir/memory is absent"
-    (( rc_on )) || warn "teleport: --no-remote-control: spawn has no such flag yet; the landed chat gets the configured RC behaviour"
+    [[ "$agent" == codex ]] && mem_local="none (codex has no per-project memory/)"
+    [[ "$agent" != codex && -d "$src_dir/memory" ]] && mem_local="ship $src_dir/memory only if $host:$rdir/memory is absent"
+    if (( ! rc_on )); then
+        if [[ "$agent" == codex ]]; then warn "teleport: --no-remote-control: no-op for codex (no Remote Control bridge)"
+        else warn "teleport: --no-remote-control: spawn has no such flag yet; the landed chat gets the configured RC behaviour"; fi
+    fi
+    local agent_line=""; [[ "$agent" == codex ]] && agent_line=1
     if (( dry )); then
         cat <<PLAN
-teleport plan (dry-run, nothing shipped)
+teleport plan (dry-run, nothing shipped)${agent_line:+
+  agent:       $agent}
   mode:        $mode
   source:      $src_jsonl  (cwd $src_cwd)
   target:      $host   (cwd $tgt_cwd)
   uuid:        $uuid -> $new_uuid
   resolve:     ssh $host 'cd $q && pwd -P'  (symlinks resolved on the target at run time; encoded dir uses the result)
-  probe:       ssh $host '<check agent-sessions, claude (known install paths), python3>'
+  probe:       ssh $host '<check agent-sessions, $agent (known install paths), python3>'
   ssh $host 'mkdir -p $rdir'
   rsync -aP <staged $mode jsonl> $host:$rjsonl
   memory:      $mem_local
@@ -123,21 +162,38 @@ PLAN
         return 0
     fi
     local miss; miss=$(ssh "$host" "$probe" 2>&1) || die "teleport: ssh to $host failed: $miss"
-    miss=$(grep '^MISSING:' <<<"$miss" | sed 's/MISSING://' | tr '\n' ' ')
+    miss=$(grep '^MISSING:' <<<"$miss" | sed 's/MISSING://' | tr '\n' ' ') || true   # grep rc 1 (nothing missing) must not trip set -e/pipefail
     [[ -z "$miss" ]] || die "teleport: target $host is missing: $miss— install them there first"
     local stage; stage=$(mktemp -d); _TP_STAGE="$stage"
     trap 'rm -rf "${_TP_STAGE:-}"' EXIT RETURN   # EXIT too: die aborts the shell without firing RETURN
     if [[ "$mode" == clone ]]; then
+        if [[ "$agent" == codex ]]; then
+            _TP_PY rewrite-clone-codex "$src_jsonl" "$uuid" "$new_uuid" "$tgt_cwd" > "$stage/$rname" || die "teleport: clone rewrite failed"
+            [[ -s "$stage/$rname" ]] || die "teleport: clone rewrite produced no output"
+        else
         _TP_PY rewrite-clone "$src_jsonl" "$uuid" "$new_uuid" > "$stage/$new_uuid.jsonl" || die "teleport: clone rewrite failed"
-    else cp -p "$src_jsonl" "$stage/$new_uuid.jsonl"; fi
+        fi
+    else cp -p "$src_jsonl" "$stage/$rname"; fi
     printf '%s\n' "$briefing" > "$stage/brief.md"
+    if [[ "$agent" == codex ]]; then
+        # id-based collision check ON THE TARGET (filename carries a timestamp, so `test -e` can't see a re-send)
+        local dups; dups=$(ssh "$host" "$(_tp_cx_remote_cmd has "$new_uuid" "")") || die "teleport: remote existence check failed on $host"
+        if [[ -n "$dups" ]] && (( ! force )); then
+            die "teleport: target already holds a rollout for $new_uuid: $host:$dups (pass --force)"
+        fi
+        ssh "$host" "mkdir -p $rdir" || die "teleport: remote mkdir failed"
+        rsync -aP "$stage/$rname" "$host:$rjsonl.tmp" || die "teleport: rsync of transcript failed"
+        # tmp verified shipped -> drop every old rollout for this id -> move into place
+        ssh "$host" "$(_tp_cx_remote_cmd swap "$new_uuid" "$rjsonl")" || die "teleport: remote install of rollout failed (tmp left at $host:$rjsonl.tmp)"
+    else
     if (( ! force )) && ssh "$host" "test -e $rjsonl"; then
         die "teleport: target transcript already exists: $host:$rjsonl (pass --force)"
     fi
     ssh "$host" "mkdir -p $rdir" || die "teleport: remote mkdir failed"
     rsync -aP "$stage/$new_uuid.jsonl" "$host:$rjsonl" || die "teleport: rsync of transcript failed"
+    fi
     local mem_note="none"
-    if [[ -d "$src_dir/memory" ]]; then
+    if [[ "$agent" != codex && -d "$src_dir/memory" ]]; then
         if ssh "$host" "test -e $rdir/memory"; then mem_note="skipped (target already has memory/ — not overwritten)"
         else rsync -aP "$src_dir/memory" "$host:$rdir/" || die "teleport: rsync of memory failed"; mem_note="shipped"; fi
     fi
@@ -349,10 +405,13 @@ PLAN
     if [[ -n "$exists_action" && $force -eq 0 ]]; then
         die "teleport: rollout for $new_uuid already exists: $dup (refusing to overwrite; pass --force)"
     fi
-    [[ -n "${dup:-}" ]] && rm -f "$dup"
     mkdir -p "$tgt_dir"
     _TP_PY rewrite-clone-codex "$src_jsonl" "$uuid" "$new_uuid" "$tgt_cwd" > "$tgt_jsonl.tmp" \
         || { rm -f "$tgt_jsonl.tmp"; die "teleport: clone rewrite failed"; }
+    [[ -s "$tgt_jsonl.tmp" ]] || { rm -f "$tgt_jsonl.tmp"; die "teleport: clone rewrite produced no output"; }
+    # only now (rewrite verified) remove every old rollout for this id, then move into place
+    local old
+    while old=$(_tp_codex_has_id "$root" "$new_uuid" "$src_jsonl") && [[ -n "$old" ]]; do rm -f "$old" || break; done
     mv "$tgt_jsonl.tmp" "$tgt_jsonl"
     echo "TELEPORTED: $uuid -> $new_uuid ($mode) $tgt_jsonl"
     echo "localhost: no spawn (resume with: codex resume $new_uuid in $tgt_cwd)"
@@ -415,10 +474,6 @@ print(best[1] if best else "")' "$HOME/.codex/sessions" "$uuid" 2>/dev/null) || 
         src_cwd=$(_TP_PY detect-codex-cwd "$src_jsonl") || die "teleport: couldn't detect source cwd"
     fi
     [[ -n "$src_cwd" ]] || die "teleport: couldn't detect source cwd"
-    # TEMP: remote codex lands in Task 5
-    if [[ "$agent" == codex && "$target" != localhost ]] && (( ! dry )); then
-        die "teleport: codex teleport is not wired yet (Task 5); use --dry-run to preview"
-    fi
 
     # --- worktree guard (live /proc cwd or last transcript cwd)
     if (( ! allow_wt )); then

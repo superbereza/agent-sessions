@@ -179,10 +179,7 @@ check "detect: newest rollout wins" bash -c 'grep -qF "source:      $2" <<<"$1"'
 touch -t 202612150000 "$CXF"; touch -t 202612100000 "$CXF2"
 out=$("$CLI" teleport "$CX" localhost --dry-run 2>&1)
 check "detect: newest wins after mtime flip" bash -c 'grep -qF "source:      $2" <<<"$1"' _ "$out" "$CXF"
-out=$("$CLI" teleport "$CX" somehost --target-cwd /tmp/cxdst 2>&1); rc=$?
-check "codex non-dry remote: refused" test $rc -ne 0
-check "codex non-dry remote: message" bash -c 'grep -q "not wired yet" <<<"$1"' _ "$out"
-check "codex non-dry remote: nothing written" test ! -e "$P/-tmp-cxdst"
+# remote codex is wired (no die guard); exercised with local ssh/rsync shims below (section 13)
 out=$("$CLI" teleport "$CX" localhost --dry-run 2>&1)
 check "codex dry-run: no guard message" bash -c '! grep -q "not wired yet" <<<"$1"' _ "$out"
 # both stores hold the id -> claude, deterministically
@@ -237,5 +234,64 @@ out=$("$CLI" teleport "$C2" localhost --target-cwd "$HOME/cxdst" --clone 2>&1)
 NEW2=$(grep -Eo 'TELEPORTED: [0-9a-f-]+ -> [0-9a-f-]{36}' <<<"$out" | awk '{print $4}')
 check "cx clone again: new distinct id" test -n "$NEW2" -a "$NEW2" != "$C2" -a "$NEW2" != "$NEWC"
 check "cx clone again: one file for new id" test "$(cnt "$NEW2")" = 1
+
+# 13. codex remote landing (dry-run plan text + shimmed ssh/rsync; no real network)
+RX=cccccccc-1111-2222-3333-444444444444
+mkdir -p "$HOME/.codex/sessions/2026/12/01"
+RXF="$HOME/.codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-$RX.jsonl"
+printf '{"type":"session_meta","payload":{"id":"%s","cwd":"/tmp/rxsrc"}}\n{"type":"turn","session_id":"%s"}\n' "$RX" "$RX" > "$RXF"
+out=$("$CLI" teleport "$RX" somehost --target-cwd /tmp/rxdst --clone --dry-run 2>&1); rc=$?
+check "cx remote dry: rc 0" test $rc -eq 0
+check "cx remote dry: agent codex" bash -c 'grep -Eq "agent: +codex" <<<"$1"' _ "$out"
+check "cx remote dry: codex target path" bash -c 'grep -Eq "~/.codex/sessions/[0-9]{4}/[0-9]{2}/[0-9]{2}" <<<"$1" && grep -Eq "rollout-[0-9T-]+-[0-9a-f-]{36}\.jsonl" <<<"$1"' _ "$out"
+check "cx remote dry: spawn --agent codex --resume" bash -c 'grep -Eq -- "--agent codex --resume [0-9a-f-]{36}" <<<"$1"' _ "$out"
+check "cx remote dry: not claude spawn" bash -c '! grep -q -- "--agent claude" <<<"$1"' _ "$out"
+check "cx remote dry: probe names codex" bash -c 'grep -q "check agent-sessions, codex" <<<"$1"' _ "$out"
+check "cx remote dry: no memory" bash -c 'grep -q "memory:.*none" <<<"$1"' _ "$out"
+check "cx remote dry: no --model by default" bash -c '! grep -q -- "--model" <<<"$1"' _ "$out"
+out=$("$CLI" teleport "$RX" somehost --target-cwd /tmp/rxdst --dry-run --model gpt-x 2>&1)
+check "cx remote dry: explicit --model carried" bash -c 'grep -q -- "--model gpt-x" <<<"$1"' _ "$out"
+out=$("$CLI" teleport "$OLD" somehost --target-cwd /tmp/rxdst --dry-run 2>&1)
+check "claude remote dry: unchanged (claude spawn)" bash -c 'grep -q -- "--agent claude --resume" <<<"$1" && grep -q "check agent-sessions, claude" <<<"$1" && ! grep -q "agent: " <<<"$1"' _ "$out"
+
+# shims: ssh <host> <cmd> runs <cmd> in a local "remote" HOME; rsync copies. Simulates the target.
+SHIM=$(mktemp -d); RH=$(mktemp -d)
+cat > "$SHIM/ssh" <<'SH'
+#!/bin/bash
+shift; [[ "$1" == "agent-sessions spawn "* ]] && { echo "SPAWN: $1"; exit 0; }
+HOME="$RH" bash -c "$1"
+SH
+cat > "$SHIM/rsync" <<'SH'
+#!/bin/bash
+args=(); for a in "$@"; do [[ "$a" == -* ]] || args+=("$a"); done
+src="${args[0]}"; dst="${args[1]#*:}"; dst="${dst/#\~/$RH}"; mkdir -p "$(dirname "$dst")"; cp "$src" "$dst"
+SH
+chmod +x "$SHIM/ssh" "$SHIM/rsync"
+rhas() { find "$RH/.codex/sessions" -name "rollout-*-$1.jsonl" 2>/dev/null | wc -l | tr -d ' '; }
+export RH
+# migrate (same id) twice: second must refuse without --force, succeed with it, leave exactly one
+out=$(PATH="$SHIM:$PATH" "$CLI" teleport "$RX" somehost --target-cwd /tmp/rxdst --migrate --allow-worktree 2>&1); rc=$?
+check "cx remote send: ok" test $rc -eq 0
+check "cx remote send: one rollout on target" test "$(rhas "$RX")" = 1
+out=$(PATH="$SHIM:$PATH" "$CLI" teleport "$RX" somehost --target-cwd /tmp/rxdst --migrate 2>&1); rc=$?
+check "cx remote re-send: refused" test $rc -ne 0
+check "cx remote re-send: message" bash -c 'grep -q "already holds" <<<"$1" && grep -q -- "--force" <<<"$1"' _ "$out"
+check "cx remote re-send: still one" test "$(rhas "$RX")" = 1
+# a stale dup under a DIFFERENT date dir must also be caught and removed by --force
+mkdir -p "$RH/.codex/sessions/2020/01/01"; cp "$RXF" "$RH/.codex/sessions/2020/01/01/rollout-2020-01-01T00-00-00-$RX.jsonl"
+check "cx remote force setup: two copies" test "$(rhas "$RX")" = 2
+out=$(PATH="$SHIM:$PATH" "$CLI" teleport "$RX" somehost --target-cwd /tmp/rxdst --migrate --force 2>&1); rc=$?
+check "cx remote force: ok" test $rc -eq 0
+check "cx remote force: collapsed to one" test "$(rhas "$RX")" = 1
+check "cx remote force: no tmp left" test -z "$(find "$RH/.codex" -name '*.tmp')"
+# clone: rewritten id, cwd rebased
+out=$(PATH="$SHIM:$PATH" "$CLI" teleport "$RX" somehost --target-cwd /tmp/rxdst --clone 2>&1); rc=$?
+NEWR=$(grep -o 'rollout-[0-9T-]*-[0-9a-f-]\{36\}' <<<"$out" | head -1 | grep -o '[0-9a-f-]\{36\}$')
+check "cx remote clone: rc 0 + new id" test $rc -eq 0 -a -n "$NEWR"
+CF=$(find "$RH/.codex/sessions" -name "rollout-*-$NEWR.jsonl" | head -1)
+check "cx remote clone: spawn line --agent codex" bash -c 'grep -q -- "--agent codex --resume $2" <<<"$1"' _ "$out" "$NEWR"
+check "cx remote clone: file landed" test -f "$CF"
+check "cx remote clone: old id gone, cwd rebased" bash -c '! grep -q "$2" "$1" && grep -q "/tmp/rxdst" "$1"' _ "$CF" "$RX"
+rm -rf "$SHIM" "$RH"
 
 echo; [[ $FAILS -eq 0 ]] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }
