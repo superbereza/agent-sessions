@@ -1,7 +1,7 @@
-# lib/teleport.sh — `agent-sessions teleport`: move a Claude chat (and its project memory)
+# lib/teleport.sh — `agent-sessions teleport`: move a Claude or Codex chat (Claude: plus its project memory)
 # to another machine/cwd. This file holds cmd_teleport; jsonl transforms live in lib/teleport.py.
-# Task 2 scope: target == localhost (pure file-ops relocate) + --dry-run.
-# Remote landing (ssh/rsync/spawn --resume on the target) is task 3.
+# Handles localhost (pure file-ops relocate) and remote (ssh/rsync landing + spawn --resume) targets, plus --dry-run.
+# Agent (claude|codex) is auto-detected by which session store holds the id.
 
 _TP_PY() { python3 "$SCRIPT_ROOT/lib/teleport.py" "$@"; }
 

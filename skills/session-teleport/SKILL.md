@@ -1,6 +1,6 @@
 ---
 name: session-teleport
-description: "Continue a Claude Code chat on a different machine (or move it to another directory) with `agent-sessions teleport` — \"continue this chat on the server\", \"перенеси сессию на сервер / на мак\", \"продолжим на другой машине\", \"teleport this session\", \"session handoff\", \"move this chat to another cwd\". Optionally also moves the project the chat is about. Run `teleport preflight` on the SOURCE first so uncommitted/gitignored files are not silently left behind, then `teleport <uuid> <target-host>` ships the transcript (+ memory) and lands it on the target as a resumed, registered session. Claude only; Codex teleport is out of scope for v1. Supersedes the standalone claude-session-teleport plugin."
+description: "Continue a Claude Code chat on a different machine (or move it to another directory) with `agent-sessions teleport` — \"continue this chat on the server\", \"перенеси сессию на сервер / на мак\", \"продолжим на другой машине\", \"teleport this session\", \"session handoff\", \"move this chat to another cwd\". Optionally also moves the project the chat is about. Run `teleport preflight` on the SOURCE first so uncommitted/gitignored files are not silently left behind, then `teleport <uuid> <target-host>` ships the transcript (+ memory) and lands it on the target as a resumed, registered session. Accepts a Claude uuid or a Codex session id. Supersedes the standalone claude-session-teleport plugin."
 ---
 
 # session-teleport
@@ -27,7 +27,10 @@ named-session lookup is not wired for the transfer itself. Current session uuid:
 `~/.claude/projects/<cwd-encoded>/*.jsonl`, or `$CLAUDE_SESSION_ID` / `$CLAUDE_CODE_SESSION_ID`
 when set. Ask the user if unclear.
 
-Scope: **Claude chats only.** Codex teleport is out of scope for v1.
+**Codex:** `teleport` also accepts a **Codex session id**, auto-detected by which store holds it
+(`~/.codex/sessions/**/rollout-*-<id>.jsonl` = codex, `~/.claude/projects/*/<id>.jsonl` = claude).
+Clone and `--migrate` both work; `--to auto|bb|herdr|tmux` lands it. Codex has no Remote Control
+chat, so there is no RC — it is reachable via herdr/tmux/bb. Codex has no project memory to copy.
 
 ## Which machine am I on? (read this first)
 

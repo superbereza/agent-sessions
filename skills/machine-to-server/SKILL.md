@@ -1,12 +1,12 @@
 ---
 name: machine-to-server
-description: 'Move ALL of a machine''s Claude Code chats to a server in one pass — collect every
+description: 'Move ALL of a machine''s Claude Code (and Codex) chats to a server in one pass — collect every
   session with no registry (straight from what Claude Code writes), then teleport each to the
   target host and land it adopted on a backend there. Use when the user says "перевези все сессии
   на сервер", "переезжаем на сервер", "собери всё и закинь на сервер", "перенеси работу на
   удалённую машину", "move all my sessions to a server", "migrate this whole machine to a server",
   "bulk teleport everything to <host>". This is the bulk sibling of session-teleport (which moves
-  ONE chat); it reuses the same registry-free discovery as claude-code-to-bb. Includes general
+  ONE chat); it reuses the same registry-free discovery as sessions-to-bb. Includes general
   recommendations for preparing the target server. For moving a single chat, use session-teleport;
   day-to-day spawning/sending/closing is the agent-sessions skill.'
 ---
@@ -15,8 +15,12 @@ description: 'Move ALL of a machine''s Claude Code chats to a server in one pass
 
 Bulk version of **session-teleport**: discover every Claude Code session on this machine, then
 `agent-sessions teleport <uuid> <server>` each one so it lands **adopted on a backend** on the
-target (`--to auto|herdr|tmux|bb`). Discovery is registry-free — the same scan as **claude-code-to-bb**,
+target (`--to auto|herdr|tmux|bb`). Discovery is registry-free — the same scan as **sessions-to-bb**,
 built only on what Claude Code itself writes, so it works for any user on a stock install.
+
+**Codex:** teleport accepts a Codex session id too (auto-detected via `~/.codex/sessions/**/rollout-*-<id>.jsonl`);
+clone and migrate both work and `--to auto|bb|herdr|tmux` lands it (no Remote Control for Codex).
+Codex discovery is a process scan + newest rollout per cwd, see **sessions-to-bb** step 2b.
 
 One chat only? Use **session-teleport**. This skill is the loop around it, plus the once-per-machine
 prep (server readiness, config diff) you'd otherwise repeat.
@@ -68,7 +72,7 @@ Install/enable whatever it reports on the target, once, before the loop.
 
 Claude Code writes a state file per **live** session at `~/.claude/sessions/<pid>.json`
 (`{pid, sessionId, cwd, kind, …}`). Dormant chats are transcripts under `~/.claude/projects/`.
-Scan both (same discovery as claude-code-to-bb):
+Scan both (same discovery as sessions-to-bb):
 
 ```bash
 python3 - <<'PY'

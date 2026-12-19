@@ -1,17 +1,18 @@
 ---
-name: claude-code-to-bb
-description: 'Move your plain Claude Code chats into bb (getbb.app) without losing a single
-  conversation — collect every running Claude Code session on this machine with NO registry
-  (straight from what Claude Code itself writes), then adopt each into a bb thread. Use when the
-  user says "перенеси сессии в bb", "мигрируй с обычного Claude Code на bb", "переезжаем на bb",
-  "собери все мои сессии и залей в bb", "move my Claude Code sessions to bb", "migrate from plain
-  Claude Code to bb", "move all my chats into bb", or asks how to switch a machine from bare
-  Claude Code to bb. Covers installing bb from zero, discovering live + dormant sessions without
-  any helper tool, migrating one or all of them, verifying and rolling back. Day-to-day
-  spawning/sending/closing afterwards is the agent-sessions skill; tmux→herdr is tmux-to-herdr.'
+name: sessions-to-bb
+description: 'Migrate / adopt plain Claude Code OR Codex sessions into bb (getbb.app) threads without losing a
+  single conversation — collect every running Claude Code and Codex session on this machine with NO
+  registry (straight from what the agents themselves write), then adopt each into a bb thread. Use when the
+  user says "перенеси сессии в bb", "мигрируй с обычного Claude Code на bb", "перенеси codex сессии в bb",
+  "переезжаем на bb", "собери все мои сессии и залей в bb", "move my Claude Code sessions to bb",
+  "move my Codex sessions to bb", "migrate from plain Claude Code or Codex to bb", "move all my chats
+  into bb", or asks how to switch a machine from bare Claude Code / Codex to bb. Covers installing bb
+  from zero, discovering live + dormant sessions without any helper tool, migrating one or all of them,
+  verifying and rolling back. Day-to-day spawning/sending/closing afterwards is the agent-sessions
+  skill; tmux→herdr is tmux-to-herdr.'
 ---
 
-# claude-code-to-bb — plain Claude Code → bb, nothing lost
+# sessions-to-bb — plain Claude Code or Codex → bb, nothing lost
 
 **bb** ([getbb.app](https://getbb.app)) is an agentic IDE: a background server (`bb-app`) that
 hosts coding-agent conversations as **threads** in its own web UI, grouped into **projects**. A bb
@@ -20,7 +21,7 @@ itself**. Moving a Claude Code chat into bb = **adopting** its transcript: bb op
 repoints that thread's identity to your existing Claude session **uuid**, so the whole history and
 context come across and the chat keeps going inside bb.
 
-This works for **any** Claude Code user — it needs nothing but a stock Claude Code install and bb.
+This works for **any** Claude Code or Codex user — it needs nothing but a stock install and bb. (Codex specifics: step 2b; the rest is written for Claude, and the Codex differences are called out.)
 No herdr, no tmux, no claude-keep, no agent-sessions registry is required to *find* your sessions:
 Claude Code already writes everything needed (below).
 
@@ -128,6 +129,27 @@ PY
   file, or your own knowledge of where that project lives, as the `spawn` path.
 - A session already visible in `agent-sessions ls` under herdr/tmux can be read there too — but the
   scan above is what works on a machine with **no** agent-sessions-managed sessions at all.
+
+## 2b. Codex sessions — discovery differs (no pid→id file)
+
+Claude writes a per-pid state file (`~/.claude/sessions/<pid>.json`); **Codex has no such file**,
+so there is no direct pid→session-id map. Codex discovery is therefore a heuristic:
+
+- **Live:** scan processes for `codex` (`pgrep -a codex`, take each pid's cwd from
+  `/proc/<pid>/cwd`), then pair each cwd with the **newest**
+  `~/.codex/sessions/**/rollout-*-<id>.jsonl` whose `session_meta` cwd matches. Two live codex in
+  one cwd are ambiguous — confirm with the user.
+- **Dormant:** rollouts under `~/.codex/sessions/<Y>/<M>/<D>/rollout-<ts>-<id>.jsonl`, newest
+  mtime first; the `<id>` is the 36-char uuid at the end of the file name.
+
+Adopt (same iron rules: end the live codex first, one transcript = one process):
+
+```bash
+agent-sessions move "$TITLE" --to bb        # managed live session — auto-discovers the codex id
+agent-sessions spawn "$CWD" "$TITLE" --backend bb --agent codex --resume "$ID"   # dormant / bare
+```
+
+Codex has no Remote Control chat, so step 5 does not apply to it.
 
 ## 3. Migrate one session
 
