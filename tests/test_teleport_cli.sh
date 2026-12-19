@@ -169,4 +169,34 @@ out=$("$CLI" teleport "$NONE" localhost --dry-run 2>&1); rc=$?
 check "detect: neither -> error" test $rc -ne 0
 check "detect: error names both stores" bash -c 'grep -q "~/.claude" <<<"$1" && grep -q "~/.codex" <<<"$1"' _ "$out"
 
+# 11b. fix round: newest wins, non-dry guard, both/neither stores
+mkdir -p "$HOME/.codex/sessions/2026/12/20"
+CXF2="$HOME/.codex/sessions/2026/12/20/rollout-2026-12-20T10-00-00-$CX.jsonl"
+printf '{"type":"session_meta","payload":{"id":"%s","cwd":"/tmp/cxnew"}}\n' "$CX" > "$CXF2"
+touch -d '2026-12-01' "$CXF"; touch -d '2026-12-10' "$CXF2"
+out=$("$CLI" teleport "$CX" localhost --dry-run 2>&1)
+check "detect: newest rollout wins" bash -c 'grep -qF "source:      $2" <<<"$1"' _ "$out" "$CXF2"
+touch -d '2026-12-15' "$CXF"; touch -d '2026-12-10' "$CXF2"
+out=$("$CLI" teleport "$CX" localhost --dry-run 2>&1)
+check "detect: newest wins after mtime flip" bash -c 'grep -qF "source:      $2" <<<"$1"' _ "$out" "$CXF"
+out=$("$CLI" teleport "$CX" localhost --target-cwd /tmp/cxdst 2>&1); rc=$?
+check "codex non-dry: refused" test $rc -ne 0
+check "codex non-dry: message" bash -c 'grep -q "not wired yet" <<<"$1"' _ "$out"
+check "codex non-dry: nothing written" test ! -e "$P/-tmp-cxdst"
+out=$("$CLI" teleport "$CX" localhost --dry-run 2>&1)
+check "codex dry-run: no guard message" bash -c '! grep -q "not wired yet" <<<"$1"' _ "$out"
+# both stores hold the id -> claude, deterministically
+BOTH=bbbbbbbb-1111-2222-3333-444444444444
+seed -tmp-both "$BOTH" /tmp/both
+printf '{"type":"session_meta","payload":{"cwd":"/tmp/bothcx"}}\n' > "$HOME/.codex/sessions/2026/12/19/rollout-2026-12-19T11-00-00-$BOTH.jsonl"
+out=$("$CLI" teleport "$BOTH" localhost --target-cwd /tmp/bothdst --dry-run 2>&1); rc=$?
+check "detect: both stores rc 0" test $rc -eq 0
+check "detect: both stores -> claude" bash -c 'grep -Eq "agent: +claude" <<<"$1" && grep -q "$2/-tmp-both/$3.jsonl" <<<"$1"' _ "$out" "$P" "$BOTH"
+# neither store, no ~/.claude/projects at all
+H2=$(mktemp -d)
+out=$(HOME=$H2 "$CLI" teleport "$NONE" localhost --dry-run 2>&1); rc=$?
+check "detect: neither+no projects rc 1" test $rc -eq 1
+check "detect: neither+no projects both stores" bash -c 'grep -q "~/.claude" <<<"$1" && grep -q "~/.codex" <<<"$1"' _ "$out"
+rm -rf "$H2"
+
 echo; [[ $FAILS -eq 0 ]] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }

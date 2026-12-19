@@ -333,7 +333,15 @@ cmd_teleport() {
         src_dir=$(dirname "$src_jsonl"); src_enc=$(basename "$src_dir")
         src_cwd=$(_TP_PY detect-cwd "$src_jsonl" "$src_enc") || die "teleport: couldn't detect source cwd"
     else
-        src_jsonl=$(find "$HOME/.codex/sessions" -type f -name "rollout-*-$uuid.jsonl" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-) || true
+        # portable newest-by-mtime pick (BSD find has no -printf)
+        src_jsonl=$(python3 -c 'import os,sys
+root,u=sys.argv[1:3];best=None
+for d,_,fs in os.walk(root):
+    for f in fs:
+        if f.startswith("rollout-") and f.endswith("-"+u+".jsonl"):
+            q=os.path.join(d,f);m=os.path.getmtime(q)
+            if best is None or m>best[0]:best=(m,q)
+print(best[1] if best else "")' "$HOME/.codex/sessions" "$uuid" 2>/dev/null) || true
         [[ -n "$src_jsonl" && -f "$src_jsonl" ]] \
             || die "teleport: no session $uuid in ~/.claude/projects/*/ or ~/.codex/sessions/"
         agent=codex
@@ -341,11 +349,16 @@ cmd_teleport() {
         src_cwd=$(_TP_PY detect-codex-cwd "$src_jsonl") || die "teleport: couldn't detect source cwd"
     fi
     [[ -n "$src_cwd" ]] || die "teleport: couldn't detect source cwd"
+    # TEMP: removed in Tasks 4/5 when codex localhost/remote land
+    if [[ "$agent" == codex ]] && (( ! dry )); then
+        die "teleport: codex teleport is not wired yet (Tasks 4/5); use --dry-run to preview"
+    fi
 
     # --- worktree guard (live /proc cwd or last transcript cwd)
     if (( ! allow_wt )); then
         local live; live=$(_tp_live_cwd "$uuid")
         if _TP_PY is-worktree-cwd "$src_cwd" || { [[ -n "$live" ]] && _TP_PY is-worktree-cwd "$live"; }; then
+            [[ "$agent" == codex ]] && die "teleport: session cwd is a git worktree (${live:-$src_cwd}); codex worktree relocation isn't supported"
             die "teleport: session cwd is a git worktree (${live:-$src_cwd}); relocating it would break it. Run '$PROG teleport exit-worktree' first, or pass --allow-worktree"
         fi
     fi
