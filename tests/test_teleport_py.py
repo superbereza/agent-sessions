@@ -42,3 +42,31 @@ def test_rewrite_clone_is_not_run_for_migrate_is_caller_choice():
 def test_is_worktree_cwd():
     assert teleport.is_worktree_cwd("/home/u/p/.claude/worktrees/wt-1")
     assert not teleport.is_worktree_cwd("/home/u/p")
+
+
+def test_codex_clone_replaces_session_id_everywhere_but_not_turn_ids():
+    old="01a27fb7-5e19-7092-8a90-75a5e767d805"; new="01b00000-0000-7000-8000-000000000000"
+    turn="01a27fb7-63ff-70d3-b8a2-14d9fc1122bd"   # shares prefix, distinct id
+    meta='{"type":"session_meta","payload":{"session_id":"%s","id":"%s","cwd":"/old","runtime_workspace_roots":["/old"]}}'%(old,old)
+    ev='{"type":"event_msg","payload":{"turn_id":"%s","session_id":"%s"}}'%(turn,old)
+    out,kept=teleport.rewrite_clone_codex([meta,ev], old, new, "/new")
+    import json
+    m=json.loads(out[0]); e=json.loads(out[1])
+    assert m["payload"]["session_id"]==new and m["payload"]["id"]==new
+    assert m["payload"]["cwd"]=="/new" and m["payload"]["runtime_workspace_roots"]==["/new"]
+    assert e["payload"]["turn_id"]==turn        # distinct turn id untouched
+    assert e["payload"]["session_id"]==new
+    assert kept==2
+
+
+def test_codex_clone_without_new_cwd_keeps_meta_cwd():
+    old="01a27fb7-5e19-7092-8a90-75a5e767d805"; new="01b00000-0000-7000-8000-000000000000"
+    meta='{"type":"session_meta","payload":{"session_id":"%s","id":"%s","cwd":"/old","runtime_workspace_roots":["/old"]}}'%(old,old)
+    out,_=teleport.rewrite_clone_codex([meta], old, new, None)
+    import json; m=json.loads(out[0])
+    assert m["payload"]["cwd"]=="/old"
+
+
+def test_detect_codex_cwd():
+    meta='{"type":"session_meta","payload":{"session_id":"x","cwd":"/home/u/p","runtime_workspace_roots":["/home/u/p"]}}'
+    assert teleport.detect_codex_cwd([meta])=="/home/u/p"

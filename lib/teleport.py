@@ -79,6 +79,50 @@ def rewrite_clone(lines: Iterable[str], old_uuid: str, new_uuid: str):
     return out_lines, kept, dropped
 
 
+def rewrite_clone_codex(lines: Iterable[str], old_id: str, new_id: str, new_cwd=None):
+    """Codex clone transform -> (out_lines, kept). No bridge logic.
+
+    Replaces the exact old_id with new_id on every line (turn_ids are distinct
+    ids, so a full-id replace leaves them alone). On the session_meta line sets
+    payload.session_id/id to new_id and, if new_cwd, payload.cwd and
+    payload.runtime_workspace_roots=[new_cwd].
+    """
+    out_lines = []
+    kept = 0
+    for line in lines:
+        out = line if line.endswith("\n") else line + "\n"
+        out = out.replace(old_id, new_id)
+        try:
+            d = json.loads(out)
+        except json.JSONDecodeError:
+            d = None
+        if isinstance(d, dict) and d.get("type") == "session_meta" and isinstance(d.get("payload"), dict):
+            p = d["payload"]
+            p["session_id"] = new_id
+            p["id"] = new_id
+            if new_cwd:
+                p["cwd"] = new_cwd
+                p["runtime_workspace_roots"] = [new_cwd]
+            out = json.dumps(d, ensure_ascii=False) + "\n"
+        out_lines.append(out)
+        kept += 1
+    return out_lines, kept
+
+
+def detect_codex_cwd(lines: Iterable[str]) -> str:
+    """payload.cwd of the session_meta line, else ''."""
+    for line in lines:
+        try:
+            d = json.loads(line)
+        except Exception:
+            continue
+        if isinstance(d, dict) and d.get("type") == "session_meta":
+            p = d.get("payload")
+            if isinstance(p, dict) and p.get("cwd"):
+                return p["cwd"]
+    return ""
+
+
 def is_worktree_cwd(cwd: str) -> bool:
     return "/.claude/worktrees/" in cwd
 
@@ -90,7 +134,7 @@ def _read(path: str):
 
 def main(argv):
     if len(argv) < 2:
-        sys.stderr.write("usage: teleport.py encode-cwd|detect-cwd|detect-model|rewrite-clone|is-worktree-cwd ...\n")
+        sys.stderr.write("usage: teleport.py encode-cwd|detect-cwd|detect-model|rewrite-clone|rewrite-clone-codex|detect-codex-cwd|is-worktree-cwd ...\n")
         return 2
     sub, args = argv[1], argv[2:]
     if sub == "encode-cwd" and len(args) == 1:
@@ -103,6 +147,12 @@ def main(argv):
         out, kept, dropped = rewrite_clone(_read(args[0]), args[1], args[2])
         sys.stdout.write("".join(out))
         sys.stderr.write(f"  kept {kept} lines, dropped {dropped} bridge entries\n")
+    elif sub == "rewrite-clone-codex" and len(args) in (3, 4):
+        out, kept = rewrite_clone_codex(_read(args[0]), args[1], args[2], args[3] if len(args) == 4 else None)
+        sys.stdout.write("".join(out))
+        sys.stderr.write(f"  kept {kept} lines\n")
+    elif sub == "detect-codex-cwd" and len(args) == 1:
+        print(detect_codex_cwd(_read(args[0])))
     elif sub == "is-worktree-cwd" and len(args) == 1:
         return 0 if is_worktree_cwd(args[0]) else 1
     else:
