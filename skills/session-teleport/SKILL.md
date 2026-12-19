@@ -29,7 +29,7 @@ when set. Ask the user if unclear.
 
 **Codex:** `teleport` also accepts a **Codex session id**, auto-detected by which store holds it
 (`~/.codex/sessions/**/rollout-*-<id>.jsonl` = codex, `~/.claude/projects/*/<id>.jsonl` = claude).
-Clone and `--migrate` both work; `--to auto|bb|herdr|tmux` lands it. Codex has no Remote Control
+Clone and `--migrate` both work (codex `--migrate` to localhost is a no-op; a codex session whose cwd is a git worktree is refused, as for Claude); `--to auto|bb|herdr|tmux` lands it. Codex has no Remote Control
 chat, so there is no RC — it is reachable via herdr/tmux/bb. Codex has no project memory to copy.
 
 ## Which machine am I on? (read this first)
@@ -207,7 +207,6 @@ Mac needs `agent-sessions` + `claude` + `python3` too. Pull a project down with
   `npm install` / `pip install` on the target.
 - **Sync over time** — one-shot moves; use git for ongoing sync.
 - **Sync MCP configs or plugins** — Gmail/Drive from the Mac won't work on a Linux server.
-- **Teleport Codex sessions** — out of scope for v1.
 
 ## Network gotchas
 

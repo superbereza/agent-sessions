@@ -136,13 +136,14 @@ Claude writes a per-pid state file (`~/.claude/sessions/<pid>.json`); **Codex ha
 so there is no direct pid→session-id map. Codex discovery is therefore a heuristic:
 
 - **Live:** scan processes for `codex` (`pgrep -a codex`, take each pid's cwd from
-  `/proc/<pid>/cwd`), then pair each cwd with the **newest**
+  `/proc/<pid>/cwd` on Linux, or `lsof -a -p <pid> -d cwd -Fn` on macOS), then pair each cwd with the **newest**
   `~/.codex/sessions/**/rollout-*-<id>.jsonl` whose `session_meta` cwd matches. Two live codex in
   one cwd are ambiguous — confirm with the user.
 - **Dormant:** rollouts under `~/.codex/sessions/<Y>/<M>/<D>/rollout-<ts>-<id>.jsonl`, newest
   mtime first; the `<id>` is the 36-char uuid at the end of the file name.
 
-Adopt (same iron rules: end the live codex first, one transcript = one process):
+Adopt (one transcript = one process). `move` stops a managed live session for you; only the bare
+`spawn … --resume` path needs you to end the live codex yourself first:
 
 ```bash
 agent-sessions move "$TITLE" --to bb        # managed live session — auto-discovers the codex id
