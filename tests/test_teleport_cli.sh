@@ -152,4 +152,21 @@ rm -rf "$GR"
 # 10. help text no longer says localhost-only
 check "help: not localhost-only" bash -c '! "$1" help 2>&1 | grep -q "localhost only"' _ "$CLI"
 
+# 11. agent auto-detection (claude vs codex vs neither)
+CX=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+NONE=99999999-8888-7777-6666-555555555555
+mkdir -p "$HOME/.codex/sessions/2026/12/19"
+CXF="$HOME/.codex/sessions/2026/12/19/rollout-2026-12-19T10-00-00-$CX.jsonl"
+printf '{"type":"session_meta","payload":{"id":"%s","cwd":"/tmp/cxsrc"}}\n' "$CX" > "$CXF"
+out=$("$CLI" teleport "$CX" localhost --target-cwd /tmp/cxdst --dry-run 2>&1); rc=$?
+check "detect: codex-only dry-run exit 0" test $rc -eq 0
+check "detect: codex agent named" bash -c 'grep -Eq "agent: +codex" <<<"$1"' _ "$out"
+check "detect: codex rollout is source" bash -c 'grep -qF "source:      $2" <<<"$1"' _ "$out" "$CXF"
+check "detect: codex cwd detected" bash -c 'grep -q "cwd /tmp/cxsrc" <<<"$1"' _ "$out"
+out=$("$CLI" teleport "$OLD" localhost --target-cwd /tmp/cldst --dry-run 2>&1); rc=$?
+check "detect: claude-only resolves claude" bash -c 'grep -Eq "agent: +claude" <<<"$1"' _ "$out"
+out=$("$CLI" teleport "$NONE" localhost --dry-run 2>&1); rc=$?
+check "detect: neither -> error" test $rc -ne 0
+check "detect: error names both stores" bash -c 'grep -q "~/.claude" <<<"$1" && grep -q "~/.codex" <<<"$1"' _ "$out"
+
 echo; [[ $FAILS -eq 0 ]] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }

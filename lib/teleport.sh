@@ -326,12 +326,20 @@ cmd_teleport() {
     local uuid="$query" projects="$HOME/.claude/projects"
     [[ "$uuid" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] \
         || die "teleport: '$query' is not a session uuid (named-session lookup not wired yet)"
-    local src_jsonl=""
-    src_jsonl=$(ls -1 "$projects"/*/"$uuid".jsonl 2>/dev/null | head -1)
-    [[ -n "$src_jsonl" && -f "$src_jsonl" ]] || die "teleport: no transcript for $uuid under $projects/*/"
-    local src_dir src_enc src_cwd
-    src_dir=$(dirname "$src_jsonl"); src_enc=$(basename "$src_dir")
-    src_cwd=$(_TP_PY detect-cwd "$src_jsonl" "$src_enc") || die "teleport: couldn't detect source cwd"
+    local src_jsonl="" agent=claude src_dir="" src_enc="" src_cwd=""
+    src_jsonl=$(ls -1 "$projects"/*/"$uuid".jsonl 2>/dev/null | head -1) || true
+    if [[ -n "$src_jsonl" && -f "$src_jsonl" ]]; then
+        agent=claude
+        src_dir=$(dirname "$src_jsonl"); src_enc=$(basename "$src_dir")
+        src_cwd=$(_TP_PY detect-cwd "$src_jsonl" "$src_enc") || die "teleport: couldn't detect source cwd"
+    else
+        src_jsonl=$(find "$HOME/.codex/sessions" -type f -name "rollout-*-$uuid.jsonl" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-) || true
+        [[ -n "$src_jsonl" && -f "$src_jsonl" ]] \
+            || die "teleport: no session $uuid in ~/.claude/projects/*/ or ~/.codex/sessions/"
+        agent=codex
+        src_dir=$(dirname "$src_jsonl")
+        src_cwd=$(_TP_PY detect-codex-cwd "$src_jsonl") || die "teleport: couldn't detect source cwd"
+    fi
     [[ -n "$src_cwd" ]] || die "teleport: couldn't detect source cwd"
 
     # --- worktree guard (live /proc cwd or last transcript cwd)
@@ -377,6 +385,7 @@ cmd_teleport() {
     if (( dry )); then
         cat <<PLAN
 teleport plan (dry-run, nothing copied)
+  agent:       $agent
   mode:        $mode
   source:      $src_jsonl  (cwd $src_cwd)
   target:      localhost   (cwd $tgt_cwd)
