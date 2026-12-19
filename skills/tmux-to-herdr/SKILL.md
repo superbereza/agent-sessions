@@ -1,9 +1,9 @@
 ---
-name: herdr-migration
-description: "Move a machine's Claude Code sessions from tmux (+ claude-remote / claude-keep) to herdr without losing a single conversation — install and run the herdr server as a service, hook Claude Code into it, stop the keeper's self-heal timer, move LIVE tmux sessions over warm (one transcript = one process), put paused ones on a shelf, restore Remote Control names after herdr restarts, verify, finalize, and roll back. Use when the user says \"переведи сессии на herdr\", \"мигрируй с tmux на herdr\", \"перенеси сессии в herdr\", \"move my sessions to herdr\", \"switch this machine from tmux to herdr\", or asks how to set up herdr for Claude sessions on a server or Mac. Day-to-day spawning/sending/closing afterwards is the agent-sessions skill."
+name: tmux-to-herdr
+description: "Move a machine's Claude Code sessions from tmux (+ claude-remote / claude-keep) to herdr without losing a single conversation — install and run the herdr server as a service, hook Claude Code into it, stop the keeper's self-heal timer, move LIVE tmux sessions over warm (one transcript = one process), put paused ones on a shelf, restore Remote Control names after herdr restarts, verify, finalize, and roll back. Use when the user says \"переведи сессии на herdr\", \"мигрируй с tmux на herdr\", \"перенеси сессии в herdr\", \"move my sessions to herdr\", \"switch this machine from tmux to herdr\", or asks how to set up herdr for Claude sessions on a server or Mac. Day-to-day spawning/sending/closing afterwards is the agent-sessions skill; moving plain Claude Code into bb is claude-code-to-bb."
 ---
 
-# herdr-migration — tmux → herdr, nothing lost
+# tmux-to-herdr — tmux → herdr, nothing lost
 
 **herdr** ([herdr.dev](https://herdr.dev)) is a terminal runtime for coding agents: a background
 server that keeps panes alive like tmux, but *recognizes* the agent in a pane (`idle` / `working` /

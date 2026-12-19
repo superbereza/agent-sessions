@@ -1,10 +1,11 @@
 # agent-sessions
 
 A skill + CLI that spawns, messages and closes **coding-agent sessions** — **Claude Code**, **Codex**,
-or any CLI agent — in **[herdr](https://herdr.dev)** or **tmux**. Agent and backend are two
-independent choices from one settings file. Claude sessions show up as a Remote Control chat on your
-phone; other agents are reached through herdr or tmux. A second skill, **herdr-migration**, moves a
-machine's sessions from tmux to herdr without losing a conversation.
+or any CLI agent — in **[herdr](https://herdr.dev)**, **tmux**, or **bb** ([getbb.app](https://getbb.app)).
+Agent and backend are two independent choices from one settings file. Claude sessions show up as a
+Remote Control chat on your phone; other agents are reached through herdr or tmux. Migration skills
+move a machine's work without losing a conversation: **tmux-to-herdr** (tmux → herdr),
+**claude-code-to-bb** (plain Claude Code → bb), and **session-teleport** (a chat to another machine).
 
 Successor of [claude-remote-launcher](https://github.com/superbereza/claude-remote-launcher)
 (Claude-only; still available in [claude-session-suite](https://github.com/superbereza/claude-session-suite)).
