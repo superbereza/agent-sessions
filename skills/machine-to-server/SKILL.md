@@ -161,7 +161,8 @@ print("# LIVE codex (interactive; newest rollout per cwd):")
 try: pids = subprocess.check_output(["pgrep", "-x", "codex"], text=True).split()
 except Exception: pids = []
 for pid in pids:
-    if "app-server" in cmdline(pid): continue                 # daemon, not a session
+    args = cmdline(pid)
+    if "app-server" in args or " exec" in args: continue      # daemon / harness run, not a chat
     try: cwd = os.readlink(f"/proc/{pid}/cwd")                # macOS: lsof -a -p <pid> -d cwd -Fn
     except Exception: continue                                # defunct / unreadable
     hit = next((p for p in tui if meta(p).get("cwd") == cwd), None)
@@ -180,8 +181,10 @@ PY
 ```
 
 Two live codex in one cwd are ambiguous — confirm which with the user. On macOS swap the
-`/proc/<pid>/cwd` readlink for `lsof -a -p <pid> -d cwd -Fn` (take the `n`-prefixed line), and note
-`pgrep -x codex` assumes the process is named `codex`.
+`/proc/<pid>/cwd` readlink for `lsof -a -p <pid> -d cwd -Fn` (take the `n`-prefixed line), get the
+cmdline from `ps -o command= -p <pid>` (the `/proc/<pid>/cmdline` read returns "" there, so the
+app-server/exec skip is Linux-only otherwise), and note `pgrep -x codex` assumes the process is
+named `codex`.
 
 ### Build the move-list
 
