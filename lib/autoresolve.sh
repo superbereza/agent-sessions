@@ -10,6 +10,8 @@
 #                     keystroke of the command, turning `claude` into `laude`).
 #           `agent` = a dialog the agent itself shows after it starts.
 #   pattern ERE matched against the pane's visible text.
+#           (codex cwd picker: "Use session directory / Use current directory /
+#           Always use current directory" -> option 2 = current directory)
 #   keys    passed to `herdr pane send-keys` (e.g. `n enter`, `esc`, `1 enter`).
 #
 # Keep only clearly-safe, non-destructive answers here. Risky ones are left
@@ -18,6 +20,7 @@ _autoresolve_rules() {
 cat <<'RULES'
 shell|\[oh-my-zsh\] Would you like to update\? \[Y/n\]|n enter
 agent|Teach auto mode about your environment|esc
+agent|Use current directory \(|2 enter
 RULES
 # Enable deliberately (uncomment, mind the trade-off):
 #   agent|Do you trust the files in this (folder|directory)|enter   # auto-trusts the cwd

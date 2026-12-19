@@ -349,8 +349,8 @@ PY
 }
 
 # Does a codex rollout for <id> exist under <sessions-root>, other than <exclude>?
-# Prints the first match (empty if none). Portable (python os.walk). Task 5 can
-# reuse this logic over ssh on the TARGET host (filename `test -e` can't catch a re-send).
+# Prints the first match (empty if none). Portable (python os.walk). The same
+# scan runs over ssh on the TARGET host (filename `test -e` can't catch a re-send).
 _tp_codex_has_id() {
     python3 -c 'import os,sys
 root,u,ex=sys.argv[1:4]
@@ -479,7 +479,7 @@ print(best[1] if best else "")' "$HOME/.codex/sessions" "$uuid" 2>/dev/null) || 
     if (( ! allow_wt )); then
         local live; live=$(_tp_live_cwd "$uuid")
         if _TP_PY is-worktree-cwd "$src_cwd" || { [[ -n "$live" ]] && _TP_PY is-worktree-cwd "$live"; }; then
-            [[ "$agent" == codex ]] && die "teleport: session cwd is a git worktree (${live:-$src_cwd}); codex worktree relocation isn't supported"
+            [[ "$agent" == codex ]] && die "teleport: session cwd is a git worktree (${live:-$src_cwd}); codex worktree relocation isn't supported (pass --allow-worktree to bypass the guard)"
             die "teleport: session cwd is a git worktree (${live:-$src_cwd}); relocating it would break it. Run '$PROG teleport exit-worktree' first, or pass --allow-worktree"
         fi
     fi
@@ -523,7 +523,6 @@ print(best[1] if best else "")' "$HOME/.codex/sessions" "$uuid" 2>/dev/null) || 
     if (( dry )); then
         cat <<PLAN
 teleport plan (dry-run, nothing copied)
-  agent:       $agent
   mode:        $mode
   source:      $src_jsonl  (cwd $src_cwd)
   target:      localhost   (cwd $tgt_cwd)

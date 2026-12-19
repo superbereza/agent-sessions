@@ -85,7 +85,8 @@ def rewrite_clone_codex(lines: Iterable[str], old_id: str, new_id: str, new_cwd=
     Replaces the exact old_id with new_id on every line (turn_ids are distinct
     ids, so a full-id replace leaves them alone). On the session_meta line sets
     payload.session_id/id to new_id and, if new_cwd, payload.cwd and
-    payload.runtime_workspace_roots=[new_cwd].
+    payload.runtime_workspace_roots=[new_cwd]; on turn_context lines it rebases
+    payload.cwd (and payload.workdir if present) so `codex resume` shows no cwd picker.
     """
     out_lines = []
     kept = 0
@@ -103,6 +104,12 @@ def rewrite_clone_codex(lines: Iterable[str], old_id: str, new_id: str, new_cwd=
             if new_cwd:
                 p["cwd"] = new_cwd
                 p["runtime_workspace_roots"] = [new_cwd]
+            out = json.dumps(d, ensure_ascii=False) + "\n"
+        elif new_cwd and isinstance(d, dict) and d.get("type") == "turn_context" and isinstance(d.get("payload"), dict):
+            p = d["payload"]
+            p["cwd"] = new_cwd
+            if "workdir" in p:
+                p["workdir"] = new_cwd
             out = json.dumps(d, ensure_ascii=False) + "\n"
         out_lines.append(out)
         kept += 1

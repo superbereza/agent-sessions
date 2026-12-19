@@ -19,7 +19,7 @@ target (`--to auto|herdr|tmux|bb`). Discovery is registry-free — the same scan
 built only on what Claude Code itself writes, so it works for any user on a stock install.
 
 **Codex:** teleport accepts a Codex session id too (auto-detected via `~/.codex/sessions/**/rollout-*-<id>.jsonl`);
-clone and migrate both work (codex `--migrate` to localhost is a no-op; a worktree cwd is refused, as for Claude) and `--to auto|bb|herdr|tmux` lands it (no Remote Control for Codex).
+clone and migrate both work (codex `--migrate` to localhost is a no-op; a worktree cwd is refused, as for Claude, unless you pass --allow-worktree) and `--to auto|bb|herdr|tmux` lands it (no Remote Control for Codex).
 Codex discovery is a process scan + newest rollout per cwd, see **sessions-to-bb** step 2b.
 
 One chat only? Use **session-teleport**. This skill is the loop around it, plus the once-per-machine

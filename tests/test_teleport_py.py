@@ -70,3 +70,18 @@ def test_codex_clone_without_new_cwd_keeps_meta_cwd():
 def test_detect_codex_cwd():
     meta='{"type":"session_meta","payload":{"session_id":"x","cwd":"/home/u/p","runtime_workspace_roots":["/home/u/p"]}}'
     assert teleport.detect_codex_cwd([meta])=="/home/u/p"
+
+
+def test_codex_clone_rebases_turn_context_cwd_too():
+    import json
+    old="01a27fb7-5e19-7092-8a90-75a5e767d805"; new="01b00000-0000-7000-8000-000000000000"
+    turn="01a27fb7-63ff-70d3-b8a2-14d9fc1122bd"
+    meta='{"type":"session_meta","payload":{"session_id":"%s","id":"%s","cwd":"/old","runtime_workspace_roots":["/old"]}}'%(old,old)
+    tc='{"type":"turn_context","payload":{"turn_id":"%s","cwd":"/old","workdir":"/old"}}'%turn
+    out,_=teleport.rewrite_clone_codex([meta,tc], old, new, "/new")
+    m=json.loads(out[0]); t=json.loads(out[1])
+    assert m["payload"]["cwd"]=="/new"
+    assert t["payload"]["cwd"]=="/new" and t["payload"]["workdir"]=="/new"
+    assert t["payload"]["turn_id"]==turn
+    out,_=teleport.rewrite_clone_codex([meta,tc], old, new, None)
+    assert json.loads(out[1])["payload"]["cwd"]=="/old"

@@ -164,7 +164,7 @@ check "detect: codex agent named" bash -c 'grep -Eq "agent: +codex" <<<"$1"' _ "
 check "detect: codex rollout is source" bash -c 'grep -qF "source:      $2" <<<"$1"' _ "$out" "$CXF"
 check "detect: codex cwd detected" bash -c 'grep -q "cwd /tmp/cxsrc" <<<"$1"' _ "$out"
 out=$("$CLI" teleport "$OLD" localhost --target-cwd /tmp/cldst --dry-run 2>&1); rc=$?
-check "detect: claude-only resolves claude" bash -c 'grep -Eq "agent: +claude" <<<"$1"' _ "$out"
+check "detect: claude-only resolves claude" bash -c '! grep -Eq "agent: +codex" <<<"$1" && grep -q "claude" <<<"$1" && grep -q "/.claude/projects/" <<<"$1"' _ "$out"
 out=$("$CLI" teleport "$NONE" localhost --dry-run 2>&1); rc=$?
 check "detect: neither -> error" test $rc -ne 0
 check "detect: error names both stores" bash -c 'grep -q "~/.claude" <<<"$1" && grep -q "~/.codex" <<<"$1"' _ "$out"
@@ -188,7 +188,7 @@ seed -tmp-both "$BOTH" /tmp/both
 printf '{"type":"session_meta","payload":{"cwd":"/tmp/bothcx"}}\n' > "$HOME/.codex/sessions/2026/12/19/rollout-2026-12-19T11-00-00-$BOTH.jsonl"
 out=$("$CLI" teleport "$BOTH" localhost --target-cwd /tmp/bothdst --dry-run 2>&1); rc=$?
 check "detect: both stores rc 0" test $rc -eq 0
-check "detect: both stores -> claude" bash -c 'grep -Eq "agent: +claude" <<<"$1" && grep -q "$2/-tmp-both/$3.jsonl" <<<"$1"' _ "$out" "$P" "$BOTH"
+check "detect: both stores -> claude" bash -c '! grep -Eq "agent: +codex" <<<"$1" && grep -q "$2/-tmp-both/$3.jsonl" <<<"$1"' _ "$out" "$P" "$BOTH"
 # neither store, no ~/.claude/projects at all
 H2=$(mktemp -d)
 out=$(HOME=$H2 "$CLI" teleport "$NONE" localhost --dry-run 2>&1); rc=$?

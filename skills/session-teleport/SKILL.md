@@ -29,7 +29,7 @@ when set. Ask the user if unclear.
 
 **Codex:** `teleport` also accepts a **Codex session id**, auto-detected by which store holds it
 (`~/.codex/sessions/**/rollout-*-<id>.jsonl` = codex, `~/.claude/projects/*/<id>.jsonl` = claude).
-Clone and `--migrate` both work (codex `--migrate` to localhost is a no-op; a codex session whose cwd is a git worktree is refused, as for Claude); `--to auto|bb|herdr|tmux` lands it. Codex has no Remote Control
+Clone and `--migrate` both work (codex `--migrate` to localhost is a no-op; a codex session whose cwd is a git worktree is refused, as for Claude, unless you pass --allow-worktree); `--to auto|bb|herdr|tmux` lands it. Codex has no Remote Control
 chat, so there is no RC — it is reachable via herdr/tmux/bb. Codex has no project memory to copy.
 
 ## Which machine am I on? (read this first)
