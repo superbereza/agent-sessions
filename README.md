@@ -5,7 +5,8 @@ or any CLI agent — in **[herdr](https://herdr.dev)**, **tmux**, or **bb** ([ge
 Agent and backend are two independent choices from one settings file. Claude sessions show up as a
 Remote Control chat on your phone; other agents are reached through herdr or tmux. Migration skills
 move a machine's work without losing a conversation: **tmux-to-herdr** (tmux → herdr),
-**claude-code-to-bb** (plain Claude Code → bb), and **session-teleport** (a chat to another machine).
+**claude-code-to-bb** (plain Claude Code → bb), **session-teleport** (a chat to another machine),
+and **machine-to-server** (all of a machine's chats to a server).
 
 Successor of [claude-remote-launcher](https://github.com/superbereza/claude-remote-launcher)
 (Claude-only; still available in [claude-session-suite](https://github.com/superbereza/claude-session-suite)).

@@ -4,12 +4,14 @@ Spawn, message and close **coding-agent sessions** (Claude Code, Codex, any CLI 
 or **tmux** (or **bb** — getbb.app threads). Agent and backend come from
 `~/.config/agent-sessions/config.toml` (`default_agent`, `backend = auto`). Claude sessions appear
 as a Remote Control chat on the user's device. Migration skills: **tmux-to-herdr** (tmux → herdr),
-**claude-code-to-bb** (plain Claude Code → bb), **session-teleport** (a chat to another machine/cwd).
+**claude-code-to-bb** (plain Claude Code → bb), **session-teleport** (a chat to another machine/cwd),
+**machine-to-server** (all of a machine's chats to a server).
 
 - **Claude Code / Cursor / Codex** — [`skills/agent-sessions/SKILL.md`](skills/agent-sessions/SKILL.md),
   [`skills/tmux-to-herdr/SKILL.md`](skills/tmux-to-herdr/SKILL.md),
   [`skills/claude-code-to-bb/SKILL.md`](skills/claude-code-to-bb/SKILL.md),
-  [`skills/session-teleport/SKILL.md`](skills/session-teleport/SKILL.md) (via `.claude-plugin/`,
+  [`skills/session-teleport/SKILL.md`](skills/session-teleport/SKILL.md),
+  [`skills/machine-to-server/SKILL.md`](skills/machine-to-server/SKILL.md) (via `.claude-plugin/`,
   `.cursor-plugin/`, `.codex-plugin/`).
 - **Gemini** — reads this file (`gemini-extension.json` → `contextFileName: AGENTS.md`).
 
