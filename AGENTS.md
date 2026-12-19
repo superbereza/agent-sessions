@@ -4,12 +4,12 @@ Spawn, message and close **coding-agent sessions** (Claude Code, Codex, any CLI 
 or **tmux** (or **bb** — getbb.app threads). Agent and backend come from
 `~/.config/agent-sessions/config.toml` (`default_agent`, `backend = auto`). Claude sessions appear
 as a Remote Control chat on the user's device. Migration skills: **tmux-to-herdr** (tmux → herdr),
-**claude-code-to-bb** (plain Claude Code → bb), **session-teleport** (a chat to another machine/cwd),
+**sessions-to-bb** (plain Claude Code or Codex → bb), **session-teleport** (a chat to another machine/cwd),
 **machine-to-server** (all of a machine's chats to a server).
 
 - **Claude Code / Cursor / Codex** — [`skills/agent-sessions/SKILL.md`](skills/agent-sessions/SKILL.md),
   [`skills/tmux-to-herdr/SKILL.md`](skills/tmux-to-herdr/SKILL.md),
-  [`skills/claude-code-to-bb/SKILL.md`](skills/claude-code-to-bb/SKILL.md),
+  [`skills/sessions-to-bb/SKILL.md`](skills/sessions-to-bb/SKILL.md),
   [`skills/session-teleport/SKILL.md`](skills/session-teleport/SKILL.md),
   [`skills/machine-to-server/SKILL.md`](skills/machine-to-server/SKILL.md) (via `.claude-plugin/`,
   `.cursor-plugin/`, `.codex-plugin/`).
@@ -30,7 +30,7 @@ agent-sessions branch [title] [--from <s>] [--worktree [--base B]] [--seed T|--p
 agent-sessions rename <session> <new-name> [--no-relaunch]  # rename a session's title (bb: instant; herdr claude: relaunches to rename the live RC chat unless --no-relaunch; herdr codex/tmux: instant)
 agent-sessions move --self --to bb|herdr|tmux [name] [--keep-rc]  # move the CURRENT session (detached mover — runs off-pane)
 agent-sessions self-close                      # from INSIDE a session: deregister from claude-keep + close itself
-agent-sessions teleport <uuid> <target-host|localhost> [--to auto|bb|herdr|tmux] [--clone|--migrate] [--target-cwd P] [--note T] [--name T] [--model M] [--effort E] [--allow-worktree] [--force] [--dry-run]  # move a Claude chat (+memory) to another machine/cwd; default clone = new uuid + bridge strip
+agent-sessions teleport <uuid> <target-host|localhost> [--to auto|bb|herdr|tmux] [--clone|--migrate] [--target-cwd P] [--note T] [--name T] [--model M] [--effort E] [--allow-worktree] [--force] [--dry-run]  # move a Claude or Codex chat (+ Claude memory) to another machine/cwd; default clone = new uuid + bridge strip
 agent-sessions teleport preflight <dir>…       # SOURCE-side: git state + gitignored files → clone vs rsync
 agent-sessions teleport rsync <src> <dst> [--dry-run] [--delete] [--exclude-from F] [--yes]  # size-gated project copy (>200 MB needs --yes)
 agent-sessions teleport config-delta <host>    # diff ~/.claude settings (marketplaces/plugins/hooks/MCP) vs target
@@ -51,7 +51,7 @@ agent-sessions --backend tmux|herdr|bb <cmd>   # bb (getbb.app) = opt-in; a thre
 to auto-dismiss things that eat keystrokes or block a spawn (oh-my-zsh update prompt, agent
 modals) — **add a rule = add a line** to `_autoresolve_rules`. `lib/teleport.sh` (+ `lib/teleport.py`
 jsonl transforms) = `agent-sessions teleport` (skill: [`skills/session-teleport/SKILL.md`](skills/session-teleport/SKILL.md);
-Claude only). `lib/config.py` loads settings.
+Claude + Codex; memory is Claude-only). `lib/config.py` loads settings.
 
 ## Maintainer note
 

@@ -152,4 +152,177 @@ rm -rf "$GR"
 # 10. help text no longer says localhost-only
 check "help: not localhost-only" bash -c '! "$1" help 2>&1 | grep -q "localhost only"' _ "$CLI"
 
+# 11. agent auto-detection (claude vs codex vs neither)
+CX=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+NONE=99999999-8888-7777-6666-555555555555
+mkdir -p "$HOME/.codex/sessions/2026/12/19"
+CXF="$HOME/.codex/sessions/2026/12/19/rollout-2026-12-19T10-00-00-$CX.jsonl"
+printf '{"type":"session_meta","payload":{"id":"%s","cwd":"/tmp/cxsrc"}}\n' "$CX" > "$CXF"
+out=$("$CLI" teleport "$CX" localhost --target-cwd /tmp/cxdst --dry-run 2>&1); rc=$?
+check "detect: codex-only dry-run exit 0" test $rc -eq 0
+check "detect: codex agent named" bash -c 'grep -Eq "agent: +codex" <<<"$1"' _ "$out"
+# pin: the codex cwd-picker string is wired into the blocked-dialog regex, so
+# autoresolve_tick actually gets to fire on it (lib/autoresolve.sh rule would
+# otherwise be inert — see lib/agents.sh agent_codex_blocked_re).
+check "autoresolve: codex blocked_re matches the cwd picker" bash -c '
+    . "$1/lib/agents.sh"
+    re=$(agent_codex_blocked_re)
+    [[ "Session = latest cwd recorded in the previous run." =~ $re ]]
+' _ "$REPO"
+check "detect: codex rollout is source" bash -c 'grep -qF "source:      $2" <<<"$1"' _ "$out" "$CXF"
+check "detect: codex cwd detected" bash -c 'grep -q "cwd /tmp/cxsrc" <<<"$1"' _ "$out"
+out=$("$CLI" teleport "$OLD" localhost --target-cwd /tmp/cldst --dry-run 2>&1); rc=$?
+check "detect: claude-only resolves claude" bash -c '! grep -q "agent: " <<<"$1" && grep -q "/.claude/projects/" <<<"$1"' _ "$out"
+out=$("$CLI" teleport "$NONE" localhost --dry-run 2>&1); rc=$?
+check "detect: neither -> error" test $rc -ne 0
+check "detect: error names both stores" bash -c 'grep -q "~/.claude" <<<"$1" && grep -q "~/.codex" <<<"$1"' _ "$out"
+
+# 11b. fix round: newest wins, non-dry guard, both/neither stores
+mkdir -p "$HOME/.codex/sessions/2026/12/20"
+CXF2="$HOME/.codex/sessions/2026/12/20/rollout-2026-12-20T10-00-00-$CX.jsonl"
+printf '{"type":"session_meta","payload":{"id":"%s","cwd":"/tmp/cxnew"}}\n' "$CX" > "$CXF2"
+touch -t 202612010000 "$CXF"; touch -t 202612100000 "$CXF2"
+out=$("$CLI" teleport "$CX" localhost --dry-run 2>&1)
+check "detect: newest rollout wins" bash -c 'grep -qF "source:      $2" <<<"$1"' _ "$out" "$CXF2"
+touch -t 202612150000 "$CXF"; touch -t 202612100000 "$CXF2"
+out=$("$CLI" teleport "$CX" localhost --dry-run 2>&1)
+check "detect: newest wins after mtime flip" bash -c 'grep -qF "source:      $2" <<<"$1"' _ "$out" "$CXF"
+# remote codex is wired (no die guard); exercised with local ssh/rsync shims below (section 13)
+out=$("$CLI" teleport "$CX" localhost --dry-run 2>&1)
+check "codex dry-run: no guard message" bash -c '! grep -q "not wired yet" <<<"$1"' _ "$out"
+# both stores hold the id -> claude, deterministically
+BOTH=bbbbbbbb-1111-2222-3333-444444444444
+seed -tmp-both "$BOTH" /tmp/both
+printf '{"type":"session_meta","payload":{"cwd":"/tmp/bothcx"}}\n' > "$HOME/.codex/sessions/2026/12/19/rollout-2026-12-19T11-00-00-$BOTH.jsonl"
+out=$("$CLI" teleport "$BOTH" localhost --target-cwd /tmp/bothdst --dry-run 2>&1); rc=$?
+check "detect: both stores rc 0" test $rc -eq 0
+check "detect: both stores -> claude" bash -c '! grep -q "agent: " <<<"$1" && grep -q "$2/-tmp-both/$3.jsonl" <<<"$1"' _ "$out" "$P" "$BOTH"
+# neither store, no ~/.claude/projects at all
+H2=$(mktemp -d)
+out=$(HOME=$H2 "$CLI" teleport "$NONE" localhost --dry-run 2>&1); rc=$?
+check "detect: neither+no projects rc 1" test $rc -eq 1
+check "detect: neither+no projects both stores" bash -c 'grep -q "~/.claude" <<<"$1" && grep -q "~/.codex" <<<"$1"' _ "$out"
+rm -rf "$H2"
+
+# 12. codex localhost relocate
+C2=cccccccc-1111-2222-3333-444444444444
+mkdir -p "$HOME/.codex/sessions/2026/11/01" "$HOME/cxdst"
+C2F="$HOME/.codex/sessions/2026/11/01/rollout-2026-11-01T10-00-00-$C2.jsonl"
+printf '{"type":"session_meta","payload":{"id":"%s","cwd":"/tmp/c2src"}}\n{"type":"event","payload":{"turn_id":"cccccccc-1111-2222-3333-999999999999"}}\n' "$C2" > "$C2F"
+touch -t 202612010000 "$C2F"
+out=$("$CLI" teleport "$C2" localhost --target-cwd "$HOME/cxdst" --clone --dry-run 2>&1); rc=$?
+check "cx local dry: rc 0" test $rc -eq 0
+check "cx local dry: codex target path" bash -c 'grep -Eq "transcript: +$2/.codex/sessions/[0-9]{4}/[0-9]{2}/[0-9]{2}/rollout-[0-9T-]+-[0-9a-f-]{36}\.jsonl" <<<"$1"' _ "$out" "$HOME"
+check "cx local dry: uuid line" bash -c 'grep -Eq "uuid: +$2 -> [0-9a-f-]{36}" <<<"$1"' _ "$out" "$C2"
+out=$("$CLI" teleport "$C2" localhost --target-cwd "$HOME/cxdst" --clone 2>&1); rc=$?
+check "cx clone: rc 0" test $rc -eq 0
+NEWC=$(grep -Eo 'TELEPORTED: [0-9a-f-]+ -> [0-9a-f-]{36}' <<<"$out" | awk '{print $4}')
+NF=$(ls "$HOME"/.codex/sessions/*/*/*/rollout-*-"$NEWC".jsonl 2>/dev/null | head -1)
+check "cx clone: new id differs" test -n "$NEWC" -a "$NEWC" != "$C2"
+check "cx clone: new rollout exists" test -f "$NF"
+check "cx clone: meta new id" bash -c 'head -1 "$1" | grep -Eq "\"id\": *\"$2\""' _ "$NF" "$NEWC"
+check "cx clone: cwd rebased" bash -c 'head -1 "$1" | grep -q "$2"' _ "$NF" "$HOME/cxdst"
+check "cx clone: turn_id intact" grep -q "cccccccc-1111-2222-3333-999999999999" "$NF"
+check "cx clone: source untouched" grep -q "/tmp/c2src" "$C2F"
+check "cx clone: resume hint" bash -c 'grep -q "codex resume $2" <<<"$1"' _ "$out" "$NEWC"
+check "cx clone: no index row" test ! -e "$HOME/.codex/session_index.jsonl"
+cnt() { find "$HOME/.codex/sessions" -name "rollout-*-$1.jsonl" | wc -l | tr -d ' '; }
+out=$("$CLI" teleport "$C2" localhost --target-cwd "$HOME/cxdst" --migrate --dry-run 2>&1)
+check "cx migrate dry: no-op shown" bash -c 'grep -q "no-op" <<<"$1"' _ "$out"
+out=$("$CLI" teleport "$C2" localhost --target-cwd "$HOME/cxdst" --migrate 2>&1); rc=$?
+check "cx migrate: rc 0" test $rc -eq 0
+check "cx migrate: no-op message" bash -c 'grep -q "no-op" <<<"$1"' _ "$out"
+check "cx migrate: resume hint same id" bash -c 'grep -q "codex resume $2" <<<"$1"' _ "$out" "$C2"
+check "cx migrate: no duplicate (count 1)" test "$(cnt "$C2")" = 1
+out=$("$CLI" teleport "$C2" localhost --target-cwd "$HOME/cxdst" --migrate 2>&1)
+check "cx migrate twice: still count 1" test "$(cnt "$C2")" = 1
+check "cx migrate: source byte-identical/untouched" grep -q "/tmp/c2src" "$C2F"
+# clone adds a new-id file; refuse if a rollout for the new id already exists
+out=$("$CLI" teleport "$C2" localhost --target-cwd "$HOME/cxdst" --clone 2>&1)
+NEW2=$(grep -Eo 'TELEPORTED: [0-9a-f-]+ -> [0-9a-f-]{36}' <<<"$out" | awk '{print $4}')
+check "cx clone again: new distinct id" test -n "$NEW2" -a "$NEW2" != "$C2" -a "$NEW2" != "$NEWC"
+check "cx clone again: one file for new id" test "$(cnt "$NEW2")" = 1
+
+# 13. codex remote landing (dry-run plan text + shimmed ssh/rsync; no real network)
+RX=cccccccc-1111-2222-3333-444444444444
+mkdir -p "$HOME/.codex/sessions/2026/12/01"
+RXF="$HOME/.codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-$RX.jsonl"
+printf '{"type":"session_meta","payload":{"id":"%s","cwd":"/tmp/rxsrc"}}\n{"type":"turn","session_id":"%s"}\n' "$RX" "$RX" > "$RXF"
+out=$("$CLI" teleport "$RX" somehost --target-cwd /tmp/rxdst --clone --dry-run 2>&1); rc=$?
+check "cx remote dry: rc 0" test $rc -eq 0
+check "cx remote dry: agent codex" bash -c 'grep -Eq "agent: +codex" <<<"$1"' _ "$out"
+check "cx remote dry: codex target path" bash -c 'grep -Eq "~/.codex/sessions/[0-9]{4}/[0-9]{2}/[0-9]{2}" <<<"$1" && grep -Eq "rollout-[0-9T-]+-[0-9a-f-]{36}\.jsonl" <<<"$1"' _ "$out"
+check "cx remote dry: spawn --agent codex --resume" bash -c 'grep -Eq -- "--agent codex --resume [0-9a-f-]{36}" <<<"$1"' _ "$out"
+check "cx remote dry: not claude spawn" bash -c '! grep -q -- "--agent claude" <<<"$1"' _ "$out"
+check "cx remote dry: probe names codex" bash -c 'grep -q "check agent-sessions, codex" <<<"$1"' _ "$out"
+check "cx remote dry: no memory" bash -c 'grep -q "memory:.*none" <<<"$1"' _ "$out"
+check "cx remote dry: no --model by default" bash -c '! grep -q -- "--model" <<<"$1"' _ "$out"
+out=$("$CLI" teleport "$RX" somehost --target-cwd /tmp/rxdst --dry-run --model gpt-x 2>&1)
+check "cx remote dry: explicit --model carried" bash -c 'grep -q -- "--model gpt-x" <<<"$1"' _ "$out"
+out=$("$CLI" teleport "$OLD" somehost --target-cwd /tmp/rxdst --dry-run 2>&1)
+check "claude remote dry: unchanged (claude spawn)" bash -c 'grep -q -- "--agent claude --resume" <<<"$1" && grep -q "check agent-sessions, claude" <<<"$1" && ! grep -q "agent: " <<<"$1"' _ "$out"
+
+# shims: ssh <host> <cmd> runs <cmd> in a local "remote" HOME; rsync copies. Simulates the target.
+# The remote-side PATH is deliberately NARROW (not the test host's real PATH): only a
+# python3 dir + system dirs + $RH/.local/bin, where stub `agent-sessions`/`codex`/`claude`
+# executables live (the probe's known-install-dirs fallback finds them there). This way the
+# probe/spawn checks exercise the target-detection logic, not whatever happens to be
+# installed on the machine running the test suite.
+SHIM=$(mktemp -d); RH=$(mktemp -d)
+mkdir -p "$RH/.local/bin"
+for b in agent-sessions codex claude; do printf '#!/bin/sh\nexit 0\n' > "$RH/.local/bin/$b"; chmod +x "$RH/.local/bin/$b"; done
+PYDIR=$(dirname "$(command -v python3)")
+REMOTE_PATH="$PYDIR:/usr/bin:/bin:$RH/.local/bin"
+cat > "$SHIM/ssh" <<SH
+#!/bin/bash
+shift; [[ "\$1" == "agent-sessions spawn "* ]] && { echo "SPAWN: \$1"; exit 0; }
+HOME="$RH" PATH="$REMOTE_PATH" bash -c "\$1"
+SH
+cat > "$SHIM/rsync" <<'SH'
+#!/bin/bash
+args=(); for a in "$@"; do [[ "$a" == -* ]] || args+=("$a"); done
+src="${args[0]}"; dst="${args[1]#*:}"; dst="${dst/#\~/$RH}"; mkdir -p "$(dirname "$dst")"
+if [[ -d "$src" ]]; then cp -r "$src" "$dst"; else cp "$src" "$dst"; fi
+SH
+chmod +x "$SHIM/ssh" "$SHIM/rsync"
+rhas() { find "$RH/.codex/sessions" -name "rollout-*-$1.jsonl" 2>/dev/null | wc -l | tr -d ' '; }
+export RH
+# migrate (same id) twice: second must refuse without --force, succeed with it, leave exactly one
+out=$(PATH="$SHIM:$PATH" "$CLI" teleport "$RX" somehost --target-cwd /tmp/rxdst --migrate --allow-worktree 2>&1); rc=$?
+check "cx remote send: ok" test $rc -eq 0
+check "cx remote send: one rollout on target" test "$(rhas "$RX")" = 1
+out=$(PATH="$SHIM:$PATH" "$CLI" teleport "$RX" somehost --target-cwd /tmp/rxdst --migrate 2>&1); rc=$?
+check "cx remote re-send: refused" test $rc -ne 0
+check "cx remote re-send: message" bash -c 'grep -q "already holds" <<<"$1" && grep -q -- "--force" <<<"$1"' _ "$out"
+check "cx remote re-send: still one" test "$(rhas "$RX")" = 1
+# a stale dup under a DIFFERENT date dir must also be caught and removed by --force
+mkdir -p "$RH/.codex/sessions/2020/01/01"; cp "$RXF" "$RH/.codex/sessions/2020/01/01/rollout-2020-01-01T00-00-00-$RX.jsonl"
+check "cx remote force setup: two copies" test "$(rhas "$RX")" = 2
+out=$(PATH="$SHIM:$PATH" "$CLI" teleport "$RX" somehost --target-cwd /tmp/rxdst --migrate --force 2>&1); rc=$?
+check "cx remote force: ok" test $rc -eq 0
+check "cx remote force: collapsed to one" test "$(rhas "$RX")" = 1
+check "cx remote force: no tmp left" test -z "$(find "$RH/.codex" -name '*.tmp')"
+# clone: rewritten id, cwd rebased
+out=$(PATH="$SHIM:$PATH" "$CLI" teleport "$RX" somehost --target-cwd /tmp/rxdst --clone 2>&1); rc=$?
+NEWR=$(grep -o 'rollout-[0-9T-]*-[0-9a-f-]\{36\}' <<<"$out" | head -1 | grep -o '[0-9a-f-]\{36\}$')
+check "cx remote clone: rc 0 + new id" test $rc -eq 0 -a -n "$NEWR"
+CF=$(find "$RH/.codex/sessions" -name "rollout-*-$NEWR.jsonl" | head -1)
+check "cx remote clone: spawn line --agent codex" bash -c 'grep -q -- "--agent codex --resume $2" <<<"$1"' _ "$out" "$NEWR"
+check "cx remote clone: file landed" test -f "$CF"
+check "cx remote clone: old id gone, cwd rebased" bash -c '! grep -q "$2" "$1" && grep -q "/tmp/rxdst" "$1"' _ "$CF" "$RX"
+
+# Claude remote send (non-dry, over the same shims): regression pin for the `miss=$(grep ...)`
+# fix (lib/teleport.sh) — under set -e/pipefail, grep's rc 1 when nothing is MISSING used to
+# abort the function silently right after the probe, so every successful remote teleport died
+# unnoticed. This must reach rc 0 and actually land the transcript + memory on the target.
+CLSEND=99999999-8888-7777-6666-555555555555
+seed -tmp-claudesrc "$CLSEND" /tmp/claudesrc
+mkdir -p "$P/-tmp-claudesrc/memory"; echo claudemem > "$P/-tmp-claudesrc/memory/m.md"
+out=$(PATH="$SHIM:$PATH" "$CLI" teleport "$CLSEND" somehost --target-cwd /tmp/rxdst --clone --allow-worktree 2>&1); rc=$?
+check "claude remote send: rc 0" test $rc -eq 0
+NEWC2=$(find "$RH/.claude/projects" -name '*.jsonl' 2>/dev/null | head -1)
+check "claude remote send: transcript landed" test -n "$NEWC2" -a -f "$NEWC2"
+check "claude remote send: memory landed" bash -c 'grep -q claudemem "$1" 2>/dev/null' _ "$RH"/.claude/projects/*/memory/m.md
+rm -rf "$SHIM" "$RH"
+
 echo; [[ $FAILS -eq 0 ]] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }
