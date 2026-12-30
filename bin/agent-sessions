@@ -477,13 +477,17 @@ cmd_move() {
     [[ -n "$uuid" ]] || die "move: no conversation id known for '$query' — only sessions with a resumable uuid can move"
     [[ -n "$cwd"  ]] || die "move: no cwd recorded for '$query'"
     [[ -n "$agent" ]] || agent="$CFG_default_agent"
+    local params="${model:+ --model $model}${effort:+ --effort $effort}${permission:+ --permission-mode $permission}"
+    if [[ "$target" == bb ]]; then   # refuse BEFORE the source is stopped
+        bb_permission_of "$permission" >/dev/null || die "move: '$query' left running in place. To move it anyway, close it and pick a mode: $PROG spawn '$cwd' '$title' --backend bb --agent $agent --resume $uuid --permission-mode auto"
+    fi
     echo "move: $query  ($src -> $target)   uuid=$uuid  cwd=$cwd${model:+  model=$model}$( (( keep_rc )) && echo '  (keep RC ghost)')"
     OPT_keep_rc=$keep_rc   # herdr_kill reads this: clean RC disconnect by default, keep ghost on --keep-rc
     "${src}_kill" "$sid"
     sleep 3   # let the source release the --resume lock before the target adopts
     # the session's transcript (.jsonl) is untouched — if the adopt below fails,
     # re-adopt it with the command on the next line (move is never destructive):
-    echo "  recover: $PROG spawn '$cwd' '$title' --backend $target --agent $agent --resume $uuid${model:+ --model $model}"
+    echo "  recover: $PROG spawn '$cwd' '$title' --backend $target --agent $agent --resume $uuid$params"
     OPT_backend="$target"; OPT_resume="$uuid"; OPT_agent="$agent"
     OPT_model="$model"; OPT_effort="$effort"; OPT_permission_mode="$permission"   # carry the source's model params
     cmd_spawn "$cwd" "$title"

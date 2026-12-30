@@ -224,6 +224,13 @@ remote**, or to override, pass `--project <id|name>` (created if the name is new
 `self-close` / `whoami` are unsupported (a bb thread is not a PTY this process runs in); `heal`
 and `reconnect` skip bb entries — bb persists and resumes its own threads.
 
+`--model` and `--effort` (or the settings' `model` / `effort`) go to bb as the thread's model and
+reasoning level. `--permission-mode`: `bypass` → bb `full`, `auto` → `auto`, `acceptEdits` →
+`accept-edits`; other modes (`default`, `plan`, `read-only`) are refused — bb has no equivalent.
+Without the flag a bb thread is always `auto`: the settings' `permission_mode` is **not** applied to
+bb. When `--resume` finds a thread that already owns the conversation, that thread is reused and only
+the flags you pass change it (the mode only together with `--prompt`).
+
 **Adopt** an existing session into bb:
 `agent-sessions spawn <cwd> <title> --backend bb --agent claude|codex --resume <id>` — bb drives the
 real session in place. `<id>` is the claude session uuid or the codex session id; bb keys both off
@@ -239,7 +246,8 @@ session's identity is its Claude `.jsonl` (uuid + cwd), so all three backends ar
 (`claude --resume <uuid>`); move **stops it on the source, then resumes it on the target**.
 **Never destructive** — if the target fails to start, the printed `recover:` line re-adopts it.
 Invariant: one uuid is driven by one backend at a time (move stops the source first). The
-source's **model params** (model / effort / permission-mode) are carried to the target.
+source's **model params** (model / effort / permission-mode) are carried to the target;
+a move to bb is refused, with the source left running, if bb has no such permission mode.
 
 **RC chat on move-out of herdr:** by default move **cleanly disconnects** the old Remote
 Control chat (`/remote-control` → Disconnect) so it **disappears** from claude.ai. Pass
