@@ -32,6 +32,17 @@ bb_provider_of() {
     esac
 }
 
+# agent-sessions permission mode → bb's (accept-edits | auto | full).  rc1 + stderr
+# for a mode bb has no equivalent of: never run with looser rights than asked.
+bb_permission_of() {   # MODE
+    case "$1" in
+        ""|none|auto) echo auto ;;
+        bypass|bypassPermissions|dangerously-skip-permissions|yolo|dangerously-bypass|full) echo full ;;
+        acceptEdits|accept-edits) echo accept-edits ;;
+        *) echo "bb has no permission mode '$1' (bypass | auto | acceptEdits)" >&2; return 1 ;;
+    esac
+}
+
 # --- registry (shared herdr-sessions.json; bb entries carry backend:"bb") --
 _bb_hh() { AS_REGISTRY="$REGISTRY" python3 "$SCRIPT_ROOT/lib/herdr_helper.py" "$@"; }
 _bb_reg_put() {   # TITLE CWD THREAD_ID PROJECT_ID PROVIDER UUID
@@ -140,10 +151,13 @@ PY
 }
 
 # --- contract -------------------------------------------------------------
-bb_spawn() {   # ABS_PATH TITLE SHOW_URL PROMPT  (reads AGENT, OPT_resume, OPT_model)
+bb_spawn() {   # ABS_PATH TITLE SHOW_URL PROMPT  (reads AGENT, OPT_resume, OPT_model, OPT_effort, OPT_permission_mode)
     local abs="$1" title="$2" show_url="$3" prompt="$4"
     _bb_cli_ok || die "bb server not reachable (:38886) — is bb-app running?"
     local prov; prov=$(bb_provider_of) || die "bb backend supports claude|codex only (got '$AGENT')"
+    # The mode comes from the flag (or a moved session) only, NOT from the settings:
+    # their built-in default is "bypass", which would give every bb thread full rights.
+    local perm; perm=$(bb_permission_of "${OPT_permission_mode:-}") || exit 1
 
     # Round-trip adopt: if a bb thread already owns this Claude session (e.g. an
     # archived shell from an earlier move OUT of bb), REUSE it — unarchive and it
@@ -155,7 +169,19 @@ bb_spawn() {   # ABS_PATH TITLE SHOW_URL PROMPT  (reads AGENT, OPT_resume, OPT_m
             IFS=$'\t' read -r otid opid <<< "$oinfo"
             bb thread unarchive "$otid" >/dev/null 2>&1
             _bb_reg_put "$title" "$abs" "$otid" "$opid" "$prov" "$OPT_resume"
-            [[ -n "$prompt" ]] && bb thread tell "$otid" "$prompt" --mode queue >/dev/null 2>&1
+            # The thread has its own model/effort/mode: change only what was asked for.
+            local -a upd=() tell=()
+            [[ -n "${OPT_model:-}" ]]  && upd+=(--model "$OPT_model")
+            [[ -n "${OPT_effort:-}" ]] && upd+=(--reasoning-level "$OPT_effort")
+            if (( ${#upd[@]} )); then
+                bb thread update "$otid" "${upd[@]}" >/dev/null || echo "warning: bb did not accept ${upd[*]} for $otid — it keeps its previous settings" >&2
+            fi
+            if [[ -n "${OPT_permission_mode:-}" ]]; then
+                # bb takes a new mode only together with a message
+                if [[ -n "$prompt" ]]; then tell+=(--permission-mode "$perm")
+                else echo "warning: $otid keeps its own permission mode — bb changes it only with a message (--prompt)" >&2; fi
+            fi
+            [[ -n "$prompt" ]] && bb thread tell "$otid" "$prompt" --mode queue "${tell[@]}" >/dev/null 2>&1
             printf 'SESSION:  %s   (bb thread %s)  reused (unarchived)\n' "$title" "$otid"
             (( show_url )) && bb_refresh "$otid"
             return 0
@@ -164,7 +190,10 @@ bb_spawn() {   # ABS_PATH TITLE SHOW_URL PROMPT  (reads AGENT, OPT_resume, OPT_m
 
     local pid; pid=$(_bb_find_or_create_project "$abs")
     [[ -n "$pid" ]] || die "bb: could not find or create a project for $abs"
-    local -a extra=(); [[ -n "${OPT_model:-}" ]] && extra+=(--model "$OPT_model")
+    local model effort; model=$(ageff model); effort=$(ageff effort)
+    local -a extra=(--permission-mode "$perm")
+    [[ -n "$model" ]]  && extra+=(--model "$model")
+    [[ -n "$effort" ]] && extra+=(--reasoning-level "$effort")
     # first-time adopt: bb thread spawn always runs its first prompt, so it runs
     # on a throwaway fresh session; the user's real prompt is delivered to the
     # adopted (resumed) session after the identity is repointed.
@@ -172,7 +201,7 @@ bb_spawn() {   # ABS_PATH TITLE SHOW_URL PROMPT  (reads AGENT, OPT_resume, OPT_m
     if [[ -n "${OPT_resume:-}" ]]; then spawn_prompt="(adopting an existing session — initializing)"; deferred="$prompt"; fi
     local out tid
     out=$(bb thread spawn --project "$pid" --environment "$abs" --provider "$prov" \
-            --title "$title" --prompt "$spawn_prompt" --permission-mode auto "${extra[@]}" --json 2>&1) \
+            --title "$title" --prompt "$spawn_prompt" "${extra[@]}" --json 2>&1) \
         || die "bb thread spawn failed: $out"
     tid=$(printf '%s' "$out" | python3 -I -c 'import json,sys
 try: print(json.load(sys.stdin).get("id",""))
