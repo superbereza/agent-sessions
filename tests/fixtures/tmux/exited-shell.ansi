@@ -1,0 +1,45 @@
+env -u BB_THREAD_ID -u CLAUDECODE ANTHROPIC_BASE_URL=http://127.0.0.1:18977 ANTHROPIC_AUTH_TOKEN=fake claude --permission-mode default
+[1m[32m➜  [36mwork[0m [4m[32menv[0m -u BB_THREAD_ID -u CLAUDECODE ANTHROPIC_BASE_URL=http://127.0.0.1:18977 ANTHROPIC_AUTH_TOKEN=fake [32mclaude[39m --permission-mode default         [38;5;173m18:01:50[39m
+
+Resume this session with:
+claude --permission-mode default --resume d6e91380-a054-4948-b4fe-0147035e16a5
+[1m[32m➜  [36mwork[0m                                                                                                                                                [38;5;173m18:02:36[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

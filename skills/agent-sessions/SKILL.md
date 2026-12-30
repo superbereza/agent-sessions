@@ -24,7 +24,7 @@ the user reaches them through herdr (`herdr agent attach <name>`, herdr's web UI
 |---------|--------|
 | `agent-sessions spawn <path> [name] [flags]` | New session in `<path>` (created if missing). The `spawn` verb is required. |
 | `agent-sessions ls` | Running sessions, every backend, every agent |
-| `agent-sessions send [--raw] [--file F\|-] <session> [<text…>\|-]` | Message a **live** session, with a from/reply header (`--raw` omits it); long or multi-line text: `--file F`, or `-` / `--file -` for stdin |
+| `agent-sessions send [--raw] [--force] [--file F\|-] <session> [<text…>\|-]` | Message a **live** session, with a from/reply header (`--raw` omits it); long or multi-line text: `--file F`, or `-` / `--file -` for stdin |
 | `agent-sessions kill <session>` / `kill --all` | Close; processes are made sure to be gone. `--all` on herdr touches only sessions agent-sessions spawned |
 | `agent-sessions move <session> --to bb\|herdr\|tmux` | Re-adopt the session on another backend (stops it on the source, resumes it on the target; never destructive) |
 | `agent-sessions branch [title] [--from <s>] [--worktree [--base B]] [--seed T\|--seed-file F] [--prompt T\|--prompt-file F] [--at SEQ]` | **Fork** a conversation into a NEW registered session that carries its history; the original keeps running, untouched. Default source: the **current** session. bb + claude on herdr/tmux (see below) |
@@ -116,7 +116,15 @@ Delivers the text as one paste + Enter (multi-line safe) into the live session, 
 `message_header`: `[from <your session> — to reply: agent-sessions send '<your session>' "…"]`.
 The receiver knows who asks and how to answer — a two-way session-to-session channel (herdr has no
 built-in agent messaging). A herdr agent **blocked on a dialog** is refused — look first:
-`herdr agent read <name>`. In tmux a busy target just queues the message.
+`herdr agent read <name>`.
+
+**tmux** is typed into only when it is safe: the agent is running and its own **empty input line** is on
+the screen. A dialog or menu, a half-typed draft, Claude's `!` shell mode, scroll mode, or a bare shell left
+by an agent that exited → exit `1`, "NOT sent" and why. Look with `tmux attach`, then send again. The screen
+is checked once more before Enter; if a dialog opened in between, Enter is not pressed (the text may stay in
+the input line). A busy target is fine: the message queues. `--force` skips the checks — only after you have
+looked, e.g. when an agent update changed its screen. The check knows Claude and Codex; for other CLIs it only
+makes sure a bare shell isn't in front, and prints a note.
 
 Long or multi-line text — never squeeze it into one quoted argument: put it in a file and use
 `--file F`, or pipe it with `-` (`printf '%s' "$msg" | agent-sessions send <session> -`). Before 1.4.3 `-` was
