@@ -23,7 +23,7 @@ Requires `python3`, tmux and/or herdr, and the agents you run.
 agent-sessions spawn <path> [name] [--agent claude|codex|<name>] [--prompt T | --prompt-file F] [--model M] [--effort E] [--project ID|NAME]
 #   --project: bb backend only — target project (default: grouped by git remote; set it for repos with no remote)
 agent-sessions ls                              # every backend, every agent
-agent-sessions send [--raw] <session> <text…>  # message a LIVE session (from/reply header)
+agent-sessions send [--raw] [--force] <session> <text…>  # message a LIVE session (from/reply header); tmux: refuses unless the agent's empty input line is on screen (--force skips the check)
 agent-sessions kill <session> | --all          # close (processes included)
 agent-sessions move <session> --to bb|herdr|tmux [--keep-rc]  # re-adopt elsewhere; carries model; clean-disconnects the RC chat (--keep-rc = leave it ghosting)
 agent-sessions branch [title] [--from <s>] [--worktree [--base B]] [--seed T|--prompt T]  # fork a conversation (carries history) into a NEW registered chat; original untouched (bb + claude herdr/tmux)

@@ -35,13 +35,13 @@ _tmux_agent_of() {   # tmux name → agent name
 _tmux_pane_pids() { tmux list-panes -s -t "=$1" -F '#{pane_pid}' 2>/dev/null || true; }
 
 # Bracketed paste: the whole text lands as ONE paste (newlines don't submit early), then Enter.
-_tmux_paste_submit() {
+_tmux_paste() {
     local target="$1" text="$2" buf="as-$$-$RANDOM"
     printf '%s' "$text" | tmux load-buffer -b "$buf" -
     tmux paste-buffer -p -d -b "$buf" -t "$target"
     sleep 0.4
-    tmux send-keys -t "$target" Enter
 }
+_tmux_paste_submit() { _tmux_paste "$1" "$2"; tmux send-keys -t "$1" Enter; }
 
 # claude only: is Remote Control registered (state file ~/.claude/sessions/<pid>.json has bridgeSessionId)?
 _tmux_bridge_up() {
@@ -161,13 +161,37 @@ tmux_resolve() {
     echo "no such tmux session: $q"; return 1
 }
 
+# Type only when it is safe: the agent is running and its own empty input line is on the screen
+# (lib/tmux_guard.py). Otherwise Enter could accept a dialog, or a bare shell would run the text.
+# Refusal = exit 1, nothing typed. OPT_force=1 skips the checks.
 tmux_send() {
-    local tn="$1" text="$2" from="${3:-}"
-    if tmux capture-pane -p -J -t "=$tn:" -S -3 2>/dev/null | grep -q 'esc to interrupt'; then
-        echo "note: '$(_tmux_title "$tn")' is busy — the message will queue" >&2
+    local tn="$1" text="$2" from="${3:-}" title agent why rc=0 checked=1
+    title=$(_tmux_title "$tn"); agent=$(_tmux_agent_of "$tn" || echo '?')
+    local look="look first: tmux attach -t '$tn'"
+    _guard() { python3 "$SCRIPT_ROOT/lib/tmux_guard.py" "$1" "=$tn:" "$agent" 2>&1; }
+    if [[ -n "${OPT_force:-}" ]]; then
+        checked=0
+    else
+        why=$(_guard check) || rc=$?
+        case $rc in
+            0) ;;
+            2) checked=0; echo "note: $why — sending without looking for a dialog" >&2 ;;
+            *) die "send: NOT sent to '$title': $why — $look (--force sends anyway)" ;;
+        esac
     fi
-    _tmux_paste_submit "=$tn:" "$text"
-    echo "sent to $(_tmux_title "$tn") (${#text} chars${from:+, from $from})"
+    if tmux capture-pane -p -J -t "=$tn:" -S -3 2>/dev/null | grep -q 'esc to interrupt'; then
+        echo "note: '$title' is busy — the message will queue" >&2
+    fi
+    if (( checked )); then
+        _tmux_paste "=$tn:" "$text"
+        # A dialog may have opened since the check: press Enter only when our text is in the input line.
+        why=$(_guard wait-draft) || die "send: NOT submitted to '$title': $why — Enter not pressed, the text may be left there; $look"
+        tmux send-keys -t "=$tn:" Enter
+        why=$(_guard wait-sent) || die "send: '$title' did not take the message, it is still in the input line — $look"
+    else
+        _tmux_paste_submit "=$tn:" "$text"
+    fi
+    echo "sent to $title (${#text} chars${from:+, from $from})"
 }
 
 tmux_kill() {
